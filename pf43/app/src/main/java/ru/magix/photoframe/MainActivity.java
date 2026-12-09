@@ -860,12 +860,14 @@ public class MainActivity extends Activity {
                     scaleS.setSelection(1, false);
                     put("scale", "contain");
                     applyScale();
-                    if (cur != null && cur.getDrawable() instanceof android.graphics.drawable.BitmapDrawable) {
-                        Bitmap current = ((android.graphics.drawable.BitmapDrawable) cur.getDrawable()).getBitmap();
-                        if (current != null && !current.isRecycled()) updateFillBackground(current);
-                    }
                 }
+                // Сначала сохраняем новый режим: updateFillBackground читает его из prefs.
+                // Перерисовываем также при выключении эффекта и когда FIT_CENTER уже выбран.
                 savePrefs();
+                if (cur != null && cur.getDrawable() instanceof android.graphics.drawable.BitmapDrawable) {
+                    Bitmap current = ((android.graphics.drawable.BitmapDrawable) cur.getDrawable()).getBitmap();
+                    if (current != null && !current.isRecycled()) updateFillBackground(current);
+                }
             }
             public void onNothingSelected(AdapterView<?> av) { }
         });
