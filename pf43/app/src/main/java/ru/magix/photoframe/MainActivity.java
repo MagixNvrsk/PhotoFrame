@@ -956,7 +956,7 @@ public class MainActivity extends Activity {
         alarmTimeT = mkText(pref("alarm_time", "07:00"), 16f, 0xffe4eaf2, true);
         panelBox.addView(alarmTimeB, vp());
         panelBox.addView(alarmTimeT, vp());
-        panelBox.addView(mkText("Каждый день в указанное время экран включится, запустится слайдшоу и включится выбранная радиостанция. Для радио должен быть выбран адрес станции и разрешено воспроизведение.", 11f, 0xff9eafc2, false), vp());
+        panelBox.addView(mkText("Каждый день в указанное время экран включится и запустится слайдшоу. Источник звука выбирается выше: радио или музыка из выбранной папки.", 11f, 0xff9eafc2, false), vp());
         alarmEnabledC.setOnCheckedChangeListener(new android.widget.CompoundButton.OnCheckedChangeListener() {
             public void onCheckedChanged(android.widget.CompoundButton button, boolean checked) {
                 put("alarm_enabled", checked); scheduleDailyAlarms(MainActivity.this);
@@ -1651,6 +1651,8 @@ public class MainActivity extends Activity {
         if (scheduleC != null) scheduleC.setChecked(false);
         if (autoStartC != null) autoStartC.setChecked(false);
         if (radioEnabledC != null) radioEnabledC.setChecked(false);
+        if (musicFolderE != null) musicFolderE.setText("");
+        if (alarmSourceS != null) alarmSourceS.setSelection(0, false);
         if (protectC != null) protectC.setChecked(false);
         updateScheduleLabels();
         scheduleIsActive = true;
