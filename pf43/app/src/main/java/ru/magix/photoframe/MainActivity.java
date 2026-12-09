@@ -1700,14 +1700,16 @@ public class MainActivity extends Activity {
         }
 
         Bitmap prepared = null;
+        int outW = 0;
+        int outH = 0;
         try {
             // Ambilight: рисуем только свет, выходящий ИЗ КРАЁВ фотографии.
             // Само фото не размывается и не дублируется на фоне.
             // Сохраняем реальные пропорции экрана: квадратный холст приводил
             // к обрезанию фона и чёрным полосам на вытянутых дисплеях.
             float downScale = Math.min(1f, 480f / Math.max(screenW, screenH));
-            int outW = Math.max(160, Math.round(screenW * downScale));
-            int outH = Math.max(160, Math.round(screenH * downScale));
+            outW = Math.max(160, Math.round(screenW * downScale));
+            outH = Math.max(160, Math.round(screenH * downScale));
             android.util.Log.i("PF_FILL_DIAG", "PREPARE mode=" + mode + " output=" + outW + "x" + outH);
             if (mode == 1) {
                 prepared = createAmbilightBitmap(source, outW, outH);
