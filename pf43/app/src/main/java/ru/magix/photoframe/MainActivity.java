@@ -1666,12 +1666,32 @@ public class MainActivity extends Activity {
     // а сильное увеличение низкого разрешения даёт мягкое свечение по всему экрану.
     // Два независимых слоя позволяют менять фон кроссфейдом, не затрагивая фото.
     private void updateFillBackground(Bitmap source) {
-        if (fillImage == null || fillImageNext == null || source == null || source.isRecycled()) return;
+        String scaleValue = pref("scale", "cover");
         int mode = prefI("fill_mode", 0);
-        boolean enabled = mode != 0 && pref("scale", "cover").equals("contain");
+        boolean enabled = mode != 0 && scaleValue.equals("contain");
+        Runtime runtime = Runtime.getRuntime();
+        int memoryClass = -1;
+        try {
+            android.app.ActivityManager am = (android.app.ActivityManager) getSystemService(ACTIVITY_SERVICE);
+            if (am != null) memoryClass = am.getMemoryClass();
+        } catch (Throwable ignored) { }
+        android.util.Log.i("PF_FILL_DIAG", "START sdk=" + android.os.Build.VERSION.SDK_INT
+                + " mode=" + mode + " scale=" + scaleValue + " enabled=" + enabled
+                + " screen=" + screenW + "x" + screenH + " memoryClassMB=" + memoryClass
+                + " heapUsedMB=" + ((runtime.totalMemory() - runtime.freeMemory()) / 1048576L)
+                + " heapTotalMB=" + (runtime.totalMemory() / 1048576L)
+                + " heapMaxMB=" + (runtime.maxMemory() / 1048576L)
+                + " source=" + (source == null ? "null" : (source.isRecycled() ? "recycled" : source.getWidth() + "x" + source.getHeight())));
+        if (fillImage == null || fillImageNext == null || source == null || source.isRecycled()) {
+            android.util.Log.w("PF_FILL_DIAG", "ABORT missing view or invalid source"
+                    + " fillImage=" + (fillImage != null) + " fillImageNext=" + (fillImageNext != null));
+            return;
+        }
         if (imgA != null) imgA.setBackgroundColor(enabled ? Color.TRANSPARENT : Color.BLACK);
         if (imgB != null) imgB.setBackgroundColor(enabled ? Color.TRANSPARENT : Color.BLACK);
         if (!enabled) {
+            android.util.Log.w("PF_FILL_DIAG", "DISABLED mode=" + mode + " scale=" + scaleValue
+                    + " modeNonZero=" + (mode != 0) + " scaleContain=" + scaleValue.equals("contain"));
             if (fillAnimator != null) { Animator previous = fillAnimator; fillAnimator = null; previous.cancel(); }
             clearFillLayer(fillImage); clearFillLayer(fillImageNext);
             fillImage.setAlpha(0f); fillImageNext.setAlpha(0f);
@@ -1688,6 +1708,7 @@ public class MainActivity extends Activity {
             float downScale = Math.min(1f, 480f / Math.max(screenW, screenH));
             int outW = Math.max(160, Math.round(screenW * downScale));
             int outH = Math.max(160, Math.round(screenH * downScale));
+            android.util.Log.i("PF_FILL_DIAG", "PREPARE mode=" + mode + " output=" + outW + "x" + outH);
             if (mode == 1) {
                 prepared = createAmbilightBitmap(source, outW, outH);
             } else {
@@ -1709,9 +1730,12 @@ public class MainActivity extends Activity {
             if (imgA != null) imgA.setBackgroundColor(Color.BLACK);
             if (imgB != null) imgB.setBackgroundColor(Color.BLACK);
             android.util.Log.e("PhotoFrame", "Fill background generation failed", t);
+            android.util.Log.e("PF_FILL_DIAG", "GENERATION_FAILED mode=" + mode + " output=" + outW + "x" + outH, t);
             return;
         }
 
+        android.util.Log.i("PF_FILL_DIAG", "BITMAP_READY size=" + prepared.getWidth() + "x" + prepared.getHeight()
+                + " bytes=" + prepared.getByteCount() + " config=" + prepared.getConfig());
         if (fillAnimator != null) { Animator previous = fillAnimator; fillAnimator = null; previous.cancel(); }
         final ImageView oldLayer = fillFront ? fillImage : fillImageNext;
         final ImageView newLayer = fillFront ? fillImageNext : fillImage;
@@ -1727,6 +1751,8 @@ public class MainActivity extends Activity {
         newLayer.setAlpha(0f);
         newLayer.setVisibility(View.VISIBLE);
         oldLayer.setVisibility(View.VISIBLE);
+        android.util.Log.i("PF_FILL_DIAG", "LAYER_ASSIGNED new=" + viewDiag(newLayer)
+                + " old=" + viewDiag(oldLayer) + " fillFront=" + fillFront);
         ObjectAnimator fadeIn = ObjectAnimator.ofFloat(newLayer, "alpha", 0f, mode == 1 ? 0.96f : 0.92f);
         ObjectAnimator fadeOut = ObjectAnimator.ofFloat(oldLayer, "alpha", oldLayer.getAlpha(), 0f);
         android.animation.AnimatorSet set = new android.animation.AnimatorSet();
@@ -1734,15 +1760,28 @@ public class MainActivity extends Activity {
         set.setDuration(520L);
         set.addListener(new android.animation.AnimatorListenerAdapter() {
             public void onAnimationEnd(Animator animation) {
+                android.util.Log.i("PF_FILL_DIAG", "ANIMATION_END new=" + viewDiag(newLayer)
+                        + " old=" + viewDiag(oldLayer));
                 if (fillAnimator != animation) return;
                 clearFillLayer(oldLayer);
                 oldLayer.setAlpha(0f);
                 fillFront = !fillFront;
                 fillAnimator = null;
             }
+            public void onAnimationCancel(Animator animation) {
+                android.util.Log.w("PF_FILL_DIAG", "ANIMATION_CANCEL new=" + viewDiag(newLayer)
+                        + " old=" + viewDiag(oldLayer));
+            }
         });
         fillAnimator = set;
         set.start();
+    }
+
+    private String viewDiag(ImageView view) {
+        if (view == null) return "null";
+        return "visibility=" + view.getVisibility() + ",alpha=" + view.getAlpha()
+                + ",size=" + view.getWidth() + "x" + view.getHeight()
+                + ",bitmap=" + (view.getDrawable() != null);
     }
 
     /**
