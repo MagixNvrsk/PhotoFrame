@@ -576,6 +576,15 @@ public class MainActivity extends Activity {
         radioIcon.setVisibility(View.GONE);
         root.addView(radioIcon);
 
+        cntT = mkText("", 14f, Color.WHITE, false);
+        FrameLayout.LayoutParams clp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        clp.gravity = Gravity.BOTTOM | Gravity.LEFT;
+        clp.leftMargin = dp(60); clp.bottomMargin = dp(19);
+        cntT.setLayoutParams(clp);
+        cntT.setVisibility(View.GONE);
+        root.addView(cntT);
+
         gearBtn = new GearIconView(this);
         FrameLayout.LayoutParams glp = new FrameLayout.LayoutParams(dp(54), dp(54), Gravity.BOTTOM | Gravity.RIGHT);
         glp.rightMargin = dp(8); glp.bottomMargin = 0;
@@ -587,7 +596,7 @@ public class MainActivity extends Activity {
 
         playbackBar = new LinearLayout(this);
         playbackBar.setOrientation(LinearLayout.HORIZONTAL); playbackBar.setGravity(Gravity.CENTER_VERTICAL);
-        playbackBar.setPadding(dp(8), dp(2), dp(8), dp(2)); playbackBar.setBackgroundColor(Color.TRANSPARENT);
+        playbackBar.setPadding(dp(8), dp(2), dp(8), dp(2)); playbackBar.setBackgroundDrawable(rounded(0x99050910, 0x3359c5d0, 12));
         playbackPrev = new IconButtonView(this, false); playbackNext = new IconButtonView(this, true);
         playbackInfoT = mkText("", 14f, Color.WHITE, true); playbackInfoT.setGravity(Gravity.CENTER); playbackInfoT.setSingleLine(true); playbackInfoT.setEllipsize(android.text.TextUtils.TruncateAt.END);
         playbackBar.addView(playbackPrev, new LinearLayout.LayoutParams(dp(46), dp(42)));
@@ -1285,7 +1294,7 @@ public class MainActivity extends Activity {
 
     private boolean isRadioPlaying(){try{return radioPlayer!=null&&radioPlayer.isPlaying();}catch(Throwable t){return false;}}
     private boolean isMusicPlaying(){try{return musicPlayer!=null&&musicPlayer.isPlaying();}catch(Throwable t){return false;}}
-    private void updatePlaybackBar(){if(playbackBar==null)return;boolean radio=isRadioPlaying(),music=isMusicPlaying(),audioActive=radio||music;boolean visible=!panelOpen&&!muted&&audioActive;playbackBar.setBackgroundColor(Color.TRANSPARENT);playbackBar.setVisibility(visible?View.VISIBLE:View.GONE);if(visible){playbackInfoT.setText(radio?pref("radio_station_name","Радио"):(musicCurrentIndex>=0&&musicCurrentIndex<musicTracks.size()?musicTrackName(musicTracks.get(musicCurrentIndex)):"Аудио"));playbackBar.bringToFront();}if(radioIcon!=null){radioIcon.setPlaying(!muted);boolean speakerVisible=!panelOpen&&audioActive;radioIcon.setVisibility(speakerVisible?View.VISIBLE:View.GONE);if(speakerVisible)radioIcon.bringToFront();}}
+    private void updatePlaybackBar(){if(playbackBar==null)return;boolean radio=isRadioPlaying(),music=isMusicPlaying(),visible=!panelOpen&&(radio||music);playbackBar.setVisibility(visible?View.VISIBLE:View.GONE);if(visible){playbackInfoT.setText(radio?pref("radio_station_name","Радио"):(musicCurrentIndex>=0&&musicCurrentIndex<musicTracks.size()?musicTrackName(musicTracks.get(musicCurrentIndex)):"Аудио"));playbackBar.bringToFront();}if(radioIcon!=null){radioIcon.setPlaying(!muted);radioIcon.setVisibility(visible?View.VISIBLE:View.GONE);if(visible)radioIcon.bringToFront();}}
     private void toggleMute(){muted=!muted;put("audio_muted",muted);float v=muted?0f:1f;try{if(radioPlayer!=null)radioPlayer.setVolume(v,v);}catch(Throwable ignored){}try{if(musicPlayer!=null)musicPlayer.setVolume(v,v);}catch(Throwable ignored){}if(radioIcon!=null)radioIcon.setPlaying(!muted);updatePlaybackBar();}
     private void stepPlayback(int delta){if(isRadioPlaying()){if(radioStations.isEmpty())return;radioCurrentIndex=(radioCurrentIndex+delta+radioStations.size())%radioStations.size();radioFailoverTried=0;RadioStation st=radioStations.get(radioCurrentIndex);put("radio_station_url",st.url);put("radio_station_name",st.name);if(radioStationS!=null){boolean ready=radioSpinnerReady;radioSpinnerReady=false;radioStationS.setSelection(radioCurrentIndex,false);radioSpinnerReady=ready;}startRadio(st.url);}else if(isMusicPlaying()||musicPlayer!=null){if(musicTracks.isEmpty())return;playMusicAt((musicCurrentIndex+delta+musicTracks.size())%musicTracks.size());}}
     private void stopMusic(){MediaPlayer old=musicPlayer;musicPlayer=null;if(old!=null){try{old.setOnPreparedListener(null);old.setOnCompletionListener(null);old.setOnErrorListener(null);}catch(Throwable ignored){}try{old.stop();}catch(Throwable ignored){}try{old.release();}catch(Throwable ignored){}}updatePlaybackBar();}
@@ -3548,6 +3557,7 @@ public class MainActivity extends Activity {
             da.start();
         }
 
+        cntT.setText((idx + 1) + " из " + photos.size());
         if (idx >= 0 && idx < photos.size()) putAsync("last_photo", photos.get(idx));
         if (playing) scheduleNext();
     }
