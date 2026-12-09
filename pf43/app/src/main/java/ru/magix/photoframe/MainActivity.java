@@ -1305,33 +1305,21 @@ public class MainActivity extends Activity {
     private String musicTrackName(File track){String n=musicTrackNames.get(track.getPath());if(n!=null)return n;String p=track.getPath();int slash=p.lastIndexOf("/");return slash>=0?p.substring(slash+1):track.getName();}
     private int nextPlayableMusicIndex(){if(musicTracks.isEmpty())return -1;for(int k=1;k<=musicTracks.size();k++){int ix=(musicCurrentIndex+k)%musicTracks.size();if(!failedMusicTracks.contains(musicTracks.get(ix).getPath()))return ix;}return -1;}
     private void handleMusicTreeResult(Intent data) {
-    private void handleMusicTreeResult(Intent data) {
         Uri tree=data.getData();if(tree==null)return;
-        try{int flags=data.getFlags()&(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION);getContentResolver().takePersistableUriPermission(tree,flags);}catch(Throwable ignored){}
+        try{int flags=data.getFlags()&(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION);getContentResolver().getClass().getMethod("takePersistableUriPermission",Uri.class,int.class).invoke(getContentResolver(),tree,Integer.valueOf(flags));}catch(Throwable ignored){}
         String value=tree.toString();put("music_folder",value);if(musicFolderE!=null)musicFolderE.setText(value);scanSafMusicFolder(tree,true);
     }
     private void scanSafMusicFolder(final Uri tree,final boolean start) {
         musicStatus("Ищу аудиофайлы…",false);
-        ioPool.execute(new Runnable(){public void run(){final List<File> found=new ArrayList<File>();final Map<String,String> names=new java.util.HashMap<String,String>();walkMusicTree(tree,tree,found,names,new java.util.HashSet<String>(),0);
-            runOnUiThread(new Runnable(){public void run(){musicTracks.clear();musicTracks.addAll(found);musicTrackNames.clear();musicTrackNames.putAll(names);failedMusicTracks.clear();musicCurrentIndex=-1;
-                if(found.isEmpty()){stopMusic();musicStatus("В выбранной папке не найдено аудиофайлов или нет доступа.",true);}
-                else{musicStatus("Найдено файлов: "+found.size(),false);if(start){radioRequested=false;put("radio_enabled",false);stopRadio();playMusicAt(0);}}
+        ioPool.execute(new Runnable(){public void run(){
+            final List<String[]> tracks=SafAudioTreeScanner.scan(MainActivity.this,tree);
+            runOnUiThread(new Runnable(){public void run(){musicTracks.clear();musicTrackNames.clear();failedMusicTracks.clear();musicCurrentIndex=-1;
+                for(String[] item:tracks){musicTracks.add(new File(item[0]));musicTrackNames.put(item[0],item[1]);}
+                if(tracks.isEmpty()){stopMusic();musicStatus("В выбранной папке не найдено аудиофайлов или нет доступа.",true);}
+                else{musicStatus("Найдено файлов: "+tracks.size(),false);if(start){radioRequested=false;put("radio_enabled",false);stopRadio();playMusicAt(0);}}
             }});
         }});
     }
-    private void walkMusicTree(Uri tree,Uri doc,List<File> out,Map<String,String> names,java.util.Set<String> seen,int depth) {
-        if(depth>32||out.size()>=2000)return;android.database.Cursor c=null;
-        try{String id=android.provider.DocumentsContract.getDocumentId(doc);if(id==null||!seen.add(id))return;
-            Uri children=android.provider.DocumentsContract.buildChildDocumentsUriUsingTree(tree,id);
-            c=getContentResolver().query(children,new String[]{android.provider.DocumentsContract.Document.COLUMN_DOCUMENT_ID,android.provider.DocumentsContract.Document.COLUMN_DISPLAY_NAME,android.provider.DocumentsContract.Document.COLUMN_MIME_TYPE},null,null,null);
-            if(c==null)return;while(c.moveToNext()&&out.size()<2000){String childId=c.getString(0),name=c.getString(1),mime=c.getString(2);if(childId==null||name==null)continue;Uri child=android.provider.DocumentsContract.buildDocumentUriUsingTree(tree,childId);
-                if(android.provider.DocumentsContract.Document.MIME_TYPE_DIR.equals(mime))walkMusicTree(tree,child,out,names,seen,depth+1);
-                else if(isAudioName(name)){String key=child.toString();out.add(new File(key));names.put(key,name);}
-            }
-        }catch(Throwable ignored){}finally{if(c!=null)try{c.close();}catch(Throwable ignored){}}
-    }
-    private boolean isAudioName(String name){String n=name.toLowerCase(java.util.Locale.US);return n.endsWith(".mp3")||n.endsWith(".m4a")||n.endsWith(".aac")||n.endsWith(".ogg")||n.endsWith(".wav")||n.endsWith(".flac")||n.endsWith(".3gp")||n.endsWith(".mid");}
-
     private void openMusicFolderPicker(){if(android.os.Build.VERSION.SDK_INT>=21){try{Intent it=new Intent("android.intent.action.OPEN_DOCUMENT_TREE");it.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION|Intent.FLAG_GRANT_PREFIX_URI_PERMISSION);startActivityForResult(it,REQUEST_MUSIC_TREE);return;}catch(Throwable ignored){}}File initial=resolveDir(pref("music_folder",Environment.getExternalStorageDirectory().getAbsolutePath()));musicBrowsePath=initial.isDirectory()?initial.getAbsolutePath():Environment.getExternalStorageDirectory().getAbsolutePath();showMusicFolderContents();}
     private void showMusicFolderContents(){final File dir=new File(musicBrowsePath);File[] raw=dir.listFiles();final List<File> dirs=new ArrayList<File>();if(raw!=null)for(File f:raw)if(f.isDirectory()&&f.canRead())dirs.add(f);Collections.sort(dirs,new java.util.Comparator<File>(){public int compare(File x,File y){return x.getName().compareToIgnoreCase(y.getName());}});String[] names=new String[dirs.size()+1];names[0]=".. (на уровень выше)";for(int i=0;i<dirs.size();i++)names[i+1]=dirs.get(i).getName();AlertDialog.Builder b=new AlertDialog.Builder(this).setTitle(musicBrowsePath).setItems(names,new android.content.DialogInterface.OnClickListener(){public void onClick(android.content.DialogInterface d,int w){if(w==0){File p=dir.getParentFile();if(p!=null){musicBrowsePath=p.getAbsolutePath();showMusicFolderContents();}}else{musicBrowsePath=dirs.get(w-1).getAbsolutePath();showMusicFolderContents();}}});b.setPositiveButton("Выбрать эту папку",new android.content.DialogInterface.OnClickListener(){public void onClick(android.content.DialogInterface d,int w){if(musicFolderE!=null)musicFolderE.setText(musicBrowsePath);put("music_folder",musicBrowsePath);musicStatus("Папка выбрана.",false);}}).setNegativeButton("Отмена",null).show();}
 
