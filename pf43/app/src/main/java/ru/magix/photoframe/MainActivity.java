@@ -1,6 +1,7 @@
 package ru.magix.photoframe;
 
 import android.app.Activity;
+import android.app.ActivityManager;
 import android.animation.Animator;
 import android.animation.ObjectAnimator;
 import android.app.Dialog;
@@ -3147,6 +3148,19 @@ public class MainActivity extends Activity {
         }
     }
 
+    // На устройствах с небольшим heap уменьшаем кадр уже на этапе декодирования.
+    // Android сообщает memory class приложения; порог консервативный для старых планшетов.
+    private int photoDecodeTarget() {
+        int target = Math.max(320, Math.max(screenW, screenH));
+        try {
+            ActivityManager manager = (ActivityManager) getSystemService(ACTIVITY_SERVICE);
+            if (manager != null && manager.getMemoryClass() <= 64) {
+                target = Math.max(320, Math.round(target * 0.75f));
+            }
+        } catch (Throwable ignored) { }
+        return target;
+    }
+
     private Bitmap decode(String src) throws Exception {
         try {
             return decodeNormally(src);
@@ -3156,7 +3170,7 @@ public class MainActivity extends Activity {
             // повторяем попытку с целевым размером вдвое меньше.
             System.gc();
             try {
-                int reducedTarget = Math.max(320, Math.max(screenW, screenH) / 2);
+                int reducedTarget = Math.max(320, photoDecodeTarget() / 2);
                 if (src.startsWith("content://")) {
                     return decodeContentUri(Uri.parse(src), reducedTarget);
                 }
@@ -3187,7 +3201,7 @@ public class MainActivity extends Activity {
                 BitmapFactory.decodeFile(cached.getAbsolutePath(), bounds);
                 if (bounds.outWidth > 0 && bounds.outHeight > 0) {
                     int sample = 1;
-                    while (Math.max(bounds.outWidth, bounds.outHeight) / (sample * 2) >= Math.max(screenW, screenH)) sample *= 2;
+                    while (Math.max(bounds.outWidth, bounds.outHeight) / (sample * 2) >= photoDecodeTarget()) sample *= 2;
                     BitmapFactory.Options opts = new BitmapFactory.Options();
                     opts.inSampleSize = sample;
                     Bitmap cachedBitmap = decodeLocal(cached.getAbsolutePath(), opts);
@@ -3206,7 +3220,7 @@ public class MainActivity extends Activity {
                     BitmapFactory.decodeFile(cached.getAbsolutePath(), opts);
                     if (opts.outWidth > 0 && opts.outHeight > 0) {
                         int sample = 1;
-                        while (Math.max(opts.outWidth, opts.outHeight) / (sample * 2) >= Math.max(screenW, screenH)) sample *= 2;
+                        while (Math.max(opts.outWidth, opts.outHeight) / (sample * 2) >= photoDecodeTarget()) sample *= 2;
                         BitmapFactory.Options decoded = new BitmapFactory.Options();
                         decoded.inSampleSize = sample;
                         Bitmap cachedBitmap = decodeLocal(cached.getAbsolutePath(), decoded);
@@ -3221,7 +3235,7 @@ public class MainActivity extends Activity {
             BitmapFactory.decodeByteArray(data, 0, data.length, bounds);
             if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null;
             int sample = 1;
-            while (Math.max(bounds.outWidth, bounds.outHeight) / (sample * 2) >= Math.max(screenW, screenH)) sample *= 2;
+            while (Math.max(bounds.outWidth, bounds.outHeight) / (sample * 2) >= photoDecodeTarget()) sample *= 2;
             BitmapFactory.Options decoded = new BitmapFactory.Options();
             decoded.inSampleSize = sample;
             return BitmapFactory.decodeByteArray(data, 0, data.length, decoded);
@@ -3231,7 +3245,7 @@ public class MainActivity extends Activity {
         BitmapFactory.decodeFile(src, o);
         int w = o.outWidth, h = o.outHeight;
         if (w <= 0 || h <= 0) return null;
-        int target = Math.max(screenW, screenH);
+        int target = photoDecodeTarget();
         int sample = 1;
         while (Math.max(w, h) / (sample * 2) >= target) sample *= 2;
         o.inSampleSize = sample;
@@ -3331,7 +3345,7 @@ public class MainActivity extends Activity {
     }
 
     private Bitmap decodeContentUri(Uri uri) throws Exception {
-        return decodeContentUri(uri, Math.max(screenW, screenH));
+        return decodeContentUri(uri, photoDecodeTarget());
     }
 
     private Bitmap decodeContentUri(Uri uri, int targetSize) throws Exception {
