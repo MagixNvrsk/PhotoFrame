@@ -25,6 +25,7 @@ import android.graphics.Matrix;
 import android.graphics.Typeface;
 import android.media.ExifInterface;
 import android.media.MediaPlayer;
+import android.media.AudioManager;
 import android.net.Uri;
 import android.content.ContentUris;
 import android.os.Bundle;
@@ -119,7 +120,19 @@ public class MainActivity extends Activity {
     private Animator animatorA, animatorB, darkAnimator;
     private View darkOverlay;
     private LinearLayout overlayBox;
-    private TextView clockT, dateT, wxT, cntT, gearBtn;
+    private TextView clockT, dateT, wxT, cntT;
+    private GearIconView gearBtn;
+    private LinearLayout playbackBar;
+    private TextView playbackInfoT;
+    private IconButtonView playbackPrev, playbackNext;
+    private EditText musicFolderE;
+    private TextView musicStatusT;
+    private Spinner alarmSourceS;
+    private final List<File> musicTracks = new ArrayList<File>();
+    private MediaPlayer musicPlayer;
+    private int musicCurrentIndex = -1;
+    private boolean muted = false;
+    private String musicBrowsePath;
     private ScrollView panel;
     private LinearLayout panelBox;
     private EditText folderE, intervalE, cityE, linkE, excludeE;
@@ -550,7 +563,7 @@ public class MainActivity extends Activity {
         radioIconLp.leftMargin = dp(12);
         radioIconLp.bottomMargin = dp(8);
         radioIcon.setLayoutParams(radioIconLp);
-        radioIcon.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { toggleRadio(); } });
+        radioIcon.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { toggleMute(); } });
         radioIcon.setVisibility(View.GONE);
         root.addView(radioIcon);
 
@@ -563,18 +576,27 @@ public class MainActivity extends Activity {
         cntT.setVisibility(View.GONE);
         root.addView(cntT);
 
-        gearBtn = mkText("\u2699", 34f, Color.WHITE, false);
-        gearBtn.setAlpha(0.55f);
-        FrameLayout.LayoutParams glp = new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        glp.gravity = Gravity.BOTTOM | Gravity.RIGHT;
-        glp.rightMargin = dp(14); glp.bottomMargin = dp(3);
+        gearBtn = new GearIconView(this);
+        FrameLayout.LayoutParams glp = new FrameLayout.LayoutParams(dp(54), dp(54), Gravity.BOTTOM | Gravity.RIGHT);
+        glp.rightMargin = dp(8); glp.bottomMargin = 0;
         gearBtn.setLayoutParams(glp);
-        gearBtn.setPadding(dp(8), dp(4), dp(8), dp(4));
         root.addView(gearBtn);
         gearBtn.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) { requestPanelToggle(); }
         });
+
+        playbackBar = new LinearLayout(this);
+        playbackBar.setOrientation(LinearLayout.HORIZONTAL); playbackBar.setGravity(Gravity.CENTER_VERTICAL);
+        playbackBar.setPadding(dp(8), dp(2), dp(8), dp(2)); playbackBar.setBackgroundDrawable(rounded(0x99050910, 0x3359c5d0, 12));
+        playbackPrev = new IconButtonView(this, false); playbackNext = new IconButtonView(this, true);
+        playbackInfoT = mkText("", 14f, Color.WHITE, true); playbackInfoT.setGravity(Gravity.CENTER); playbackInfoT.setSingleLine(true); playbackInfoT.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        playbackBar.addView(playbackPrev, new LinearLayout.LayoutParams(dp(46), dp(42)));
+        playbackBar.addView(playbackInfoT, new LinearLayout.LayoutParams(0, dp(42), 1f));
+        playbackBar.addView(playbackNext, new LinearLayout.LayoutParams(dp(46), dp(42)));
+        FrameLayout.LayoutParams playbackLp = new FrameLayout.LayoutParams(Math.max(dp(180), Math.min(screenW - dp(120), dp(520))), dp(48), Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        playbackLp.bottomMargin = dp(8); playbackBar.setLayoutParams(playbackLp); playbackBar.setVisibility(View.GONE); root.addView(playbackBar);
+        playbackPrev.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { stepPlayback(-1); }});
+        playbackNext.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { stepPlayback(1); }});
 
         buildPanel();
         FrameLayout.LayoutParams panelLp = new FrameLayout.LayoutParams(
@@ -842,6 +864,15 @@ public class MainActivity extends Activity {
         });
         panelBox.addView(fillS, vp());
 
+        panelBox.addView(mkSection("ЛОКАЛЬНАЯ МУЗЫКА  /  LOCAL MUSIC"), vp());
+        musicFolderE = mkInput(); musicFolderE.setHint("Папка с аудиофайлами"); panelBox.addView(musicFolderE, vp());
+        Button musicBrowseB = mkBtn("Выбрать папку с музыкой…"); panelBox.addView(musicBrowseB, vp());
+        musicBrowseB.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { openMusicFolderPicker(); }});
+        Button musicPlayB = mkBtn("Воспроизводить локальную музыку"); panelBox.addView(musicPlayB, vp());
+        musicPlayB.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { savePrefs(); scanMusicFolder(true); }});
+        musicStatusT = mkStatus(); panelBox.addView(musicStatusT, vp());
+        panelBox.addView(mkText("Поддерживаются форматы, которые умеет декодировать MediaPlayer на этом устройстве.", 11f, 0xff9eafc2, false), vp());
+
         panelBox.addView(mkSection("ОНЛАЙН-РАДИО  /  INTERNET RADIO"), vp());
         panelBox.addView(mkLabel("Радиостанция (список Radio-Browser, Россия):"), vp());
         radioStationS = new Spinner(this);
@@ -906,6 +937,13 @@ public class MainActivity extends Activity {
         panelBox.addView(mkText("Вне расписания приложение скрывает показ и убирает принудительное удержание экрана. Само устройство должно быть настроено на автоматическое пробуждение, если оно поддерживает такую функцию.", 11f, 0xff9eafc2, false), vp());
 
         panelBox.addView(mkSection("БУДИЛЬНИК  /  ALARM"), vp());
+        panelBox.addView(mkLabel("Источник звука будильника"), vp());
+        alarmSourceS = new Spinner(this);
+        ArrayAdapter<String> alarmSourceAdapter = new ArrayAdapter<String>(this, android.R.layout.simple_spinner_item, new String[]{"Радио", "Локальная музыка"});
+        alarmSourceAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        alarmSourceS.setAdapter(alarmSourceAdapter); alarmSourceS.setSelection("music".equals(pref("alarm_source", "radio")) ? 1 : 0, false);
+        alarmSourceS.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() { public void onItemSelected(AdapterView<?> p, View v, int pos, long id) { put("alarm_source", pos == 1 ? "music" : "radio"); } public void onNothingSelected(AdapterView<?> p) { } });
+        panelBox.addView(alarmSourceS, vp());
         alarmEnabledC = mkCheck("Включать слайдшоу по будильнику", prefB("alarm_enabled", false));
         panelBox.addView(alarmEnabledC, vp());
         Button alarmTimeB = mkBtn("Время будильника");
@@ -1354,8 +1392,9 @@ public class MainActivity extends Activity {
                     if (radioPlayer != player || !radioRequested || isFinishing()) { try { player.release(); } catch (Throwable ignored) { } return; }
                     ui.removeCallbacks(radioConnectTimeout);
                     try {
+                        player.setVolume(muted ? 0f : 1f, muted ? 0f : 1f);
                         player.start();
-                        updateRadioIcon();
+                        updateRadioIcon(); updatePlaybackBar();
                         radioStatus("Играет: " + pref("radio_station_name", "радио"), false);
                     } catch (Throwable error) { radioStatus("Не удалось запустить поток", true); }
                 }
@@ -1458,8 +1497,9 @@ public class MainActivity extends Activity {
         if (radioIcon == null) return;
         boolean isPlaying = false;
         try { isPlaying = radioPlayer != null && radioPlayer.isPlaying(); } catch (Throwable ignored) { }
-        radioIcon.setPlaying(isPlaying);
-        radioIcon.setVisibility(panelOpen || !playing ? View.GONE : View.VISIBLE);
+        radioIcon.setPlaying(!muted);
+        radioIcon.setVisibility(panelOpen || !playing || (!isPlaying && !isMusicPlaying()) ? View.GONE : View.VISIBLE);
+        updatePlaybackBar();
     }
 
     private class RadioIconView extends View {
@@ -1796,9 +1836,12 @@ public class MainActivity extends Activity {
             if (!show) gearBtn.bringToFront();
         }
         if (radioIcon != null) {
-            radioIcon.setVisibility(show || !playing ? View.GONE : View.VISIBLE);
-            if (!show && playing) radioIcon.bringToFront();
+            boolean audioActive = isRadioPlaying() || isMusicPlaying();
+            radioIcon.setVisibility(show || !playing || !audioActive ? View.GONE : View.VISIBLE);
+            if (!show && audioActive) radioIcon.bringToFront();
         }
+        updatePlaybackBar();
+        if (playbackBar != null && !show && playbackBar.getVisibility() == View.VISIBLE) playbackBar.bringToFront();
     }
 
     /* ---------- масштабирование ---------- */
