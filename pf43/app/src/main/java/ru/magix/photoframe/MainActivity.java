@@ -824,11 +824,7 @@ public class MainActivity extends Activity {
         zoomC = mkCheck("Плавное увеличение при переходе", false);
         verticalC = mkCheck("Вертикальное скольжение", false);
         scaleS = new Spinner(this);
-        ArrayAdapter<String> sad = new ArrayAdapter<String>(this,
-                android.R.layout.simple_spinner_item,
-                new String[]{"Заполнить экран (обрезать края)",
-                             "Вписать целиком (с полями)",
-                             "Растянуть на весь экран"});
+        ArrayAdapter<String> sad = new DarkSpinnerAdapter(new String[]{"Заполнить экран (обрезать края)", "Вписать целиком (с полями)", "Растянуть на весь экран"});
         sad.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
         scaleS.setAdapter(sad);
         scaleS.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
@@ -845,8 +841,7 @@ public class MainActivity extends Activity {
         panelBox.addView(scaleS, vp());
         panelBox.addView(mkLabel("Заполнение полей при вписывании фото:"), vp());
         fillS = new Spinner(this);
-        ArrayAdapter<String> fillAdapter = new ArrayAdapter<String>(this, android.R.layout.simple_spinner_item,
-                new String[]{"Выключено", "Ambient — цветовая подсветка", "Размытое увеличенное фото"});
+        ArrayAdapter<String> fillAdapter = new DarkSpinnerAdapter(new String[]{"Выключено", "Ambient — цветовая подсветка", "Размытое увеличенное фото"});
         fillAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
         fillS.setAdapter(fillAdapter);
         fillS.setSelection(Math.max(0, Math.min(2, prefI("fill_mode", 0))), false);
@@ -875,7 +870,9 @@ public class MainActivity extends Activity {
         Button musicBrowseB = mkBtn("Выбрать папку с музыкой…"); panelBox.addView(musicBrowseB, vp());
         musicBrowseB.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { openMusicFolderPicker(); }});
         Button musicPlayB = mkBtn("Воспроизводить локальную музыку"); panelBox.addView(musicPlayB, vp());
-        musicPlayB.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { savePrefs(); scanMusicFolder(true); }});
+        musicPlayB.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { savePrefs(); setPanelVisible(false); scanMusicFolder(true); }});
+        Button musicStopB = mkBtn("Остановить локальную музыку"); panelBox.addView(musicStopB, vp());
+        musicStopB.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { stopMusic(); musicStatus("Воспроизведение остановлено.", false); }});
         musicStatusT = mkStatus(); panelBox.addView(musicStatusT, vp());
         panelBox.addView(mkText("Поддерживаются форматы, которые умеет декодировать MediaPlayer на этом устройстве.", 11f, 0xff9eafc2, false), vp());
 
@@ -1294,7 +1291,7 @@ public class MainActivity extends Activity {
 
     private boolean isRadioPlaying(){try{return radioPlayer!=null&&radioPlayer.isPlaying();}catch(Throwable t){return false;}}
     private boolean isMusicPlaying(){try{return musicPlayer!=null&&musicPlayer.isPlaying();}catch(Throwable t){return false;}}
-    private void updatePlaybackBar(){if(playbackBar==null)return;boolean radio=isRadioPlaying(),music=isMusicPlaying(),visible=!panelOpen&&playing&&(radio||music);playbackBar.setVisibility(visible?View.VISIBLE:View.GONE);if(visible){playbackInfoT.setText(radio?pref("radio_station_name","Радио"):(musicCurrentIndex>=0&&musicCurrentIndex<musicTracks.size()?musicTracks.get(musicCurrentIndex).getName():"Аудио"));playbackBar.bringToFront();}if(radioIcon!=null){radioIcon.setVisibility(visible?View.VISIBLE:View.GONE);if(visible)radioIcon.bringToFront();}}
+    private void updatePlaybackBar(){if(playbackBar==null)return;boolean radio=isRadioPlaying(),music=isMusicPlaying(),visible=!panelOpen&&(radio||music);playbackBar.setVisibility(visible?View.VISIBLE:View.GONE);if(visible){playbackInfoT.setText(radio?pref("radio_station_name","Радио"):(musicCurrentIndex>=0&&musicCurrentIndex<musicTracks.size()?musicTracks.get(musicCurrentIndex).getName():"Аудио"));playbackBar.bringToFront();}if(radioIcon!=null){radioIcon.setVisibility(visible?View.VISIBLE:View.GONE);if(visible)radioIcon.bringToFront();}}
     private void toggleMute(){muted=!muted;put("audio_muted",muted);float v=muted?0f:1f;try{if(radioPlayer!=null)radioPlayer.setVolume(v,v);}catch(Throwable ignored){}try{if(musicPlayer!=null)musicPlayer.setVolume(v,v);}catch(Throwable ignored){}if(radioIcon!=null)radioIcon.setPlaying(!muted);updatePlaybackBar();}
     private void stepPlayback(int delta){if(isRadioPlaying()){if(radioStations.isEmpty())return;radioCurrentIndex=(radioCurrentIndex+delta+radioStations.size())%radioStations.size();radioFailoverTried=0;RadioStation st=radioStations.get(radioCurrentIndex);put("radio_station_url",st.url);put("radio_station_name",st.name);if(radioStationS!=null){boolean ready=radioSpinnerReady;radioSpinnerReady=false;radioStationS.setSelection(radioCurrentIndex,false);radioSpinnerReady=ready;}startRadio(st.url);}else if(isMusicPlaying()||musicPlayer!=null){if(musicTracks.isEmpty())return;playMusicAt((musicCurrentIndex+delta+musicTracks.size())%musicTracks.size());}}
     private void stopMusic(){MediaPlayer old=musicPlayer;musicPlayer=null;if(old!=null){try{old.setOnPreparedListener(null);old.setOnCompletionListener(null);old.setOnErrorListener(null);}catch(Throwable ignored){}try{old.stop();}catch(Throwable ignored){}try{old.release();}catch(Throwable ignored){}}updatePlaybackBar();}
@@ -1304,6 +1301,26 @@ public class MainActivity extends Activity {
     private void musicStatus(final String m,final boolean err){runOnUiThread(new Runnable(){public void run(){if(musicStatusT!=null){musicStatusT.setText(m);musicStatusT.setTextColor(err?0xffff8a80:0xff9eafc2);}}});}
     private void openMusicFolderPicker(){File initial=resolveDir(pref("music_folder",Environment.getExternalStorageDirectory().getAbsolutePath()));musicBrowsePath=initial.isDirectory()?initial.getAbsolutePath():Environment.getExternalStorageDirectory().getAbsolutePath();showMusicFolderContents();}
     private void showMusicFolderContents(){final File dir=new File(musicBrowsePath);File[] raw=dir.listFiles();final List<File> dirs=new ArrayList<File>();if(raw!=null)for(File f:raw)if(f.isDirectory()&&f.canRead())dirs.add(f);Collections.sort(dirs,new java.util.Comparator<File>(){public int compare(File x,File y){return x.getName().compareToIgnoreCase(y.getName());}});String[] names=new String[dirs.size()+1];names[0]=".. (на уровень выше)";for(int i=0;i<dirs.size();i++)names[i+1]=dirs.get(i).getName();AlertDialog.Builder b=new AlertDialog.Builder(this).setTitle(musicBrowsePath).setItems(names,new android.content.DialogInterface.OnClickListener(){public void onClick(android.content.DialogInterface d,int w){if(w==0){File p=dir.getParentFile();if(p!=null){musicBrowsePath=p.getAbsolutePath();showMusicFolderContents();}}else{musicBrowsePath=dirs.get(w-1).getAbsolutePath();showMusicFolderContents();}}});b.setPositiveButton("Выбрать эту папку",new android.content.DialogInterface.OnClickListener(){public void onClick(android.content.DialogInterface d,int w){if(musicFolderE!=null)musicFolderE.setText(musicBrowsePath);put("music_folder",musicBrowsePath);musicStatus("Папка выбрана.",false);}}).setNegativeButton("Отмена",null).show();}
+
+    private class DarkSpinnerAdapter extends ArrayAdapter<String> {
+        DarkSpinnerAdapter(String[] values) { super(MainActivity.this, android.R.layout.simple_spinner_item, values); }
+        private TextView row(String value, boolean dropdown) {
+            TextView t = new TextView(MainActivity.this);
+            t.setText(value); t.setTextColor(dropdown ? 0xffe8edf5 : Color.WHITE);
+            t.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15f);
+            t.setGravity(Gravity.CENTER_VERTICAL);
+            t.setPadding(dp(12), dp(dropdown ? 12 : 10), dp(12), dp(dropdown ? 12 : 10));
+            if (dropdown) t.setBackgroundColor(0xff172332);
+            return t;
+        }
+        public View getView(int position, View convertView, ViewGroup parent) {
+            return row(getItem(position), false);
+        }
+        public View getDropDownView(int position, View convertView, ViewGroup parent) {
+            return row(getItem(position), true);
+        }
+    }
+
     private class GearIconView extends View{private final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);GearIconView(Context c){super(c);setClickable(true);setFocusable(true);}protected void onDraw(Canvas c){super.onDraw(c);float x=getWidth()/2f,y=getHeight()/2f,r=dp(10);p.setColor(0x99ffffff);p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(dp(3));p.setStrokeCap(Paint.Cap.ROUND);for(int i=0;i<8;i++){double a=Math.PI*i/4;c.drawLine(x+(float)Math.cos(a)*r,y+(float)Math.sin(a)*r,x+(float)Math.cos(a)*(r+dp(5)),y+(float)Math.sin(a)*(r+dp(5)),p);}c.drawCircle(x,y,r,p);c.drawCircle(x,y,dp(3),p);}}
     private class IconButtonView extends View{private final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);private final boolean forward;IconButtonView(Context c,boolean f){super(c);forward=f;setClickable(true);setFocusable(true);}protected void onDraw(Canvas c){super.onDraw(c);float x=getWidth()/2f,y=getHeight()/2f;p.setColor(Color.WHITE);p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(dp(2.5f));p.setStrokeCap(Paint.Cap.ROUND);p.setStrokeJoin(Paint.Join.ROUND);Path a=new Path();if(forward){a.moveTo(x-dp(6),y-dp(11));a.lineTo(x+dp(5),y);a.lineTo(x-dp(6),y+dp(11));}else{a.moveTo(x+dp(6),y-dp(11));a.lineTo(x-dp(5),y);a.lineTo(x+dp(6),y+dp(11));}c.drawPath(a,p);}}
 
@@ -1520,7 +1537,7 @@ public class MainActivity extends Activity {
         boolean isPlaying = false;
         try { isPlaying = radioPlayer != null && radioPlayer.isPlaying(); } catch (Throwable ignored) { }
         radioIcon.setPlaying(!muted);
-        radioIcon.setVisibility(panelOpen || !playing || (!isPlaying && !isMusicPlaying()) ? View.GONE : View.VISIBLE);
+        radioIcon.setVisibility(panelOpen || (!isPlaying && !isMusicPlaying()) ? View.GONE : View.VISIBLE);
         updatePlaybackBar();
     }
 
@@ -1859,7 +1876,7 @@ public class MainActivity extends Activity {
         }
         if (radioIcon != null) {
             boolean audioActive = isRadioPlaying() || isMusicPlaying();
-            radioIcon.setVisibility(show || !playing || !audioActive ? View.GONE : View.VISIBLE);
+            radioIcon.setVisibility(show || !audioActive ? View.GONE : View.VISIBLE);
             if (!show && audioActive) radioIcon.bringToFront();
         }
         updatePlaybackBar();
