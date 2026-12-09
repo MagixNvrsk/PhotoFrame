@@ -1711,10 +1711,17 @@ public class MainActivity extends Activity {
         return FILL_OFF;
     }
 
-    private int fillSelectionForMode(int mode) {
+    private int normalizeFillMode(int mode) {
         // Старый режим 2 был размытым увеличенным фото: переносим его в Soft Blur.
         if (mode == FILL_LEGACY_BLUR) mode = FILL_SOFT_BLUR;
         if (!supportsAmbiLight() && mode == FILL_AMBILIGHT) mode = FILL_AMBIENT;
+        if (mode != FILL_OFF && mode != FILL_AMBILIGHT && mode != FILL_AMBIENT
+                && mode != FILL_SOFT_BLUR && mode != FILL_FULL_BLUR) return FILL_OFF;
+        return mode;
+    }
+
+    private int fillSelectionForMode(int mode) {
+        mode = normalizeFillMode(mode);
         if (supportsAmbiLight()) {
             if (mode == FILL_AMBILIGHT) return 1;
             if (mode == FILL_AMBIENT) return 2;
@@ -1733,7 +1740,7 @@ public class MainActivity extends Activity {
     // Два независимых слоя позволяют менять фон кроссфейдом, не затрагивая фото.
     private void updateFillBackground(Bitmap source) {
         String scaleValue = pref("scale", "cover");
-        int mode = prefI("fill_mode", 0);
+        int mode = normalizeFillMode(prefI("fill_mode", 0));
         boolean enabled = mode != 0 && scaleValue.equals("contain");
         Runtime runtime = Runtime.getRuntime();
         int memoryClass = -1;
