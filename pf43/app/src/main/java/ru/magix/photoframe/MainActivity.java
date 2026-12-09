@@ -279,9 +279,10 @@ public class MainActivity extends Activity {
             alarmLaunchPending = true;
             alarmOverrideActive = prefL("alarm_override_until", 0L) > System.currentTimeMillis();
             boolean forceRadio = intent.getBooleanExtra("alarm_force_radio", false);
-            if (forceRadio) put("radio_enabled", true);
-            radioRequested = prefB("radio_enabled", false);
-            String url = pref("radio_station_url", ""); if (radioRequested && url.length() > 0) startRadio(url);
+            boolean musicAlarm = forceRadio && "music".equals(pref("alarm_source", "radio"));
+            if (forceRadio) put("radio_enabled", !musicAlarm);
+            if (musicAlarm) { radioRequested = false; stopRadio(); scanMusicFolder(true); }
+            else { radioRequested = prefB("radio_enabled", false); String url = pref("radio_station_url", ""); if (radioRequested && url.length() > 0) startRadio(url); }
             ui.postDelayed(new Runnable() { public void run() { maybeAutoStart(); } }, 700L);
         }
     }
@@ -428,6 +429,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         playing = false;
+        stopMusic(); stopRadio();
         reqToken++;
         displayToken++;
         scanToken++;
@@ -1401,6 +1403,7 @@ public class MainActivity extends Activity {
 
     private void startRadio(final String streamUrl) {
         if (streamUrl == null || streamUrl.length() == 0 || !radioRequested) return;
+        stopMusic();
         stopRadio();
         try {
             final MediaPlayer player = new MediaPlayer();
@@ -1574,7 +1577,7 @@ public class MainActivity extends Activity {
         ui.removeCallbacks(nextRun);
         playing = false;
         radioRequested = false;
-        stopRadio();
+        stopRadio(); stopMusic();
         updateRadioIcon();
         reqToken++;
         displayToken++;
