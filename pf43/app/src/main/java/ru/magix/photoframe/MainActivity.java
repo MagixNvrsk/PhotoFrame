@@ -1691,6 +1691,8 @@ public class MainActivity extends Activity {
         if (imgA != null) imgA.setBackgroundColor(enabled ? Color.TRANSPARENT : Color.BLACK);
         if (imgB != null) imgB.setBackgroundColor(enabled ? Color.TRANSPARENT : Color.BLACK);
         if (!enabled) {
+            android.util.Log.w("PF_FILL_DIAG", "DISABLED mode=" + mode + " scale=" + scaleValue
+                    + " modeNonZero=" + (mode != 0) + " scaleContain=" + scaleValue.equals("contain"));
             if (fillAnimator != null) { Animator previous = fillAnimator; fillAnimator = null; previous.cancel(); }
             clearFillLayer(fillImage); clearFillLayer(fillImageNext);
             fillImage.setAlpha(0f); fillImageNext.setAlpha(0f);
