@@ -16,8 +16,9 @@ public class AlarmReceiver extends BroadcastReceiver {
         if (alarm && !p.getBoolean("alarm_enabled", false)) return;
         if (!alarm && !p.getBoolean("schedule_enabled", false)) return;
         MainActivity.setAlarmOverrideUntil(context);
-        // Будильник должен запускать радио независимо от того, было ли оно выключено вручную.
-        if (alarm) p.edit().putBoolean("radio_enabled", true).commit();
+        // Источник звука будильника выбирается отдельно от обычного состояния радио.
+        boolean useMusic = alarm && "music".equals(p.getString("alarm_source", "radio"));
+        if (alarm) p.edit().putBoolean("radio_enabled", !useMusic).commit();
         Intent launch = new Intent(context, MainActivity.class);
         launch.putExtra("alarm_start_show", true);
         launch.putExtra("alarm_force_radio", alarm);
