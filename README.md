@@ -6,22 +6,24 @@
 
 В репозитории сохранён исходный архив `PhotoFrame43RB.zip` (версия 43, fixed2). Архив является контрольной исходной копией и не должен изменяться или удаляться при дальнейшей разработке.
 
+Распакованный исходный проект хранится в каталоге `pf43/`. Workflow GitHub Actions извлекает архив в этот каталог и фиксирует исходники отдельным коммитом.
+
 ## Сборка
 
 - Язык: Java
-- Android Gradle Plugin / Gradle: проект рассчитан на сборку Gradle 8.7
+- Gradle: проект рассчитан на сборку Gradle 8.7
 - JDK: 17
 - compileSdk: 34
 - targetSdk: 34
 - minSdk: 14 (Android 4.0)
 
-В Windows из корня проекта:
+В Windows из корня распакованного проекта `pf43`:
 
 ```bat
 C:\Gradle\gradle-8.7\bin\gradle.bat assembleDebug
 ```
 
-APK после успешной сборки: `app\build\outputs\apk\debug\app-debug.apk`.
+APK после успешной сборки: `pf43\app\build\outputs\apk\debug\app-debug.apk`.
 
 ## Совместимость
 
