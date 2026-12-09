@@ -523,12 +523,19 @@ public class MainActivity extends Activity {
         // больше не меняет порядок часов, панели и затемняющей подложки.
         imageHost = new FrameLayout(this);
         imageHost.setBackgroundColor(Color.BLACK);
+        // На Android 4 аппаратная композиция полупрозрачных ImageView
+        // на некоторых GPU (включая старые Vivante) может не показывать фон.
+        // Рисуем всю группу фона и фото единым программным проходом.
+        boolean legacySoftwareComposition = android.os.Build.VERSION.SDK_INT < 18;
+        if (legacySoftwareComposition) imageHost.setLayerType(View.LAYER_TYPE_SOFTWARE, null);
         fillImage = new ImageView(this);
+        if (legacySoftwareComposition) fillImage.setLayerType(View.LAYER_TYPE_SOFTWARE, null);
         fillImage.setScaleType(ImageView.ScaleType.CENTER_CROP);
         fillImage.setAlpha(0f);
         fillImage.setLayoutParams(new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         imageHost.addView(fillImage);
         fillImageNext = new ImageView(this);
+        if (legacySoftwareComposition) fillImageNext.setLayerType(View.LAYER_TYPE_SOFTWARE, null);
         fillImageNext.setScaleType(ImageView.ScaleType.CENTER_CROP);
         fillImageNext.setAlpha(0f);
         fillImageNext.setLayoutParams(new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
@@ -1677,6 +1684,7 @@ public class MainActivity extends Activity {
         } catch (Throwable ignored) { }
         android.util.Log.i("PF_FILL_DIAG", "START sdk=" + android.os.Build.VERSION.SDK_INT
                 + " mode=" + mode + " scale=" + scaleValue + " enabled=" + enabled
+                + " hostLayerType=" + (imageHost == null ? -1 : imageHost.getLayerType())
                 + " screen=" + screenW + "x" + screenH + " memoryClassMB=" + memoryClass
                 + " heapUsedMB=" + ((runtime.totalMemory() - runtime.freeMemory()) / 1048576L)
                 + " heapTotalMB=" + (runtime.totalMemory() / 1048576L)
@@ -1783,6 +1791,7 @@ public class MainActivity extends Activity {
         if (view == null) return "null";
         return "visibility=" + view.getVisibility() + ",alpha=" + view.getAlpha()
                 + ",size=" + view.getWidth() + "x" + view.getHeight()
+                + ",layerType=" + view.getLayerType()
                 + ",bitmap=" + (view.getDrawable() != null);
     }
 
