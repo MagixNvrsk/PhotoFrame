@@ -79,6 +79,7 @@ public final class Mp3PlaybackEngine {
         Bitstream bitstream = null;
         AudioTrack output = null;
         boolean started = false;
+        boolean reachedEof = false;
         Throwable failure = null;
         try {
             Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO);
@@ -89,7 +90,7 @@ public final class Mp3PlaybackEngine {
             int outputChannels = -1;
             while (running) {
                 Header header = bitstream.readFrame();
-                if (header == null) break;
+                if (header == null) { reachedEof = true; break; }
                 SampleBuffer samples;
                 try {
                     samples = (SampleBuffer) decoder.decodeFrame(header, bitstream);
@@ -153,11 +154,8 @@ public final class Mp3PlaybackEngine {
         }
         if (listener != null) {
             if (failure != null) listener.onError(failure);
-            else if (started) listener.onCompleted();
-            else if (running == false) {
-                // A user stop is silent; EOF before the first frame is reported as an error.
-                if (failure == null) listener.onError(new java.io.IOException("В MP3 нет декодируемых кадров"));
-            }
+            else if (reachedEof && started) listener.onCompleted();
+            else if (reachedEof) listener.onError(new java.io.IOException("В MP3 нет декодируемых кадров"));
         }
     }
 }
