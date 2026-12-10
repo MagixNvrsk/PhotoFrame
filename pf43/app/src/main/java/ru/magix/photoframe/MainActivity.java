@@ -1501,7 +1501,7 @@ public class MainActivity extends Activity {
         musicStatus("Ищу аудиофайлы…",false);
         ioPool.execute(new Runnable(){public void run(){
             final List<String[]> tracks=SafAudioTreeScanner.scan(MainActivity.this,tree);
-            runOnUiThread(new Runnable(){public void run(){musicTracks.clear();musicTrackNames.clear();failedMusicTracks.clear();musicCurrentIndex=-1;
+            runOnUiThread(new Runnable(){public void run(){musicTracks.clear();musicTrackNames.clear();musicTrackSources.clear();failedMusicTracks.clear();musicCurrentIndex=-1;
                 for(int i=0;i<tracks.size();i++){String[] item=tracks.get(i);File key=new File("saf-track-"+i+".mp3");musicTracks.add(key);musicTrackNames.put(key.getPath(),item[1]);musicTrackSources.put(key.getPath(),item[0]);}
                 if(tracks.isEmpty()){stopMusic();musicStatus("В выбранной папке не найдено аудиофайлов или нет доступа.",true);}
                 else{musicStatus("Найдено файлов: "+tracks.size(),false);if(start){radioRequested=false;put("radio_enabled",false);stopRadio();playMusicAt(0);}}
