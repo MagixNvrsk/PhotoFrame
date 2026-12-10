@@ -240,7 +240,8 @@ public class MainActivity extends Activity {
         if (alarmLaunchPending) {
             alarmOverrideActive = true;
             getWindow().addFlags(WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON | WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED | WindowManager.LayoutParams.FLAG_DISMISS_KEYGUARD);
-            if (getIntent().getBooleanExtra("alarm_force_radio", false) && !"music".equals(pref("alarm_source", "radio"))) put("radio_enabled", true);
+            if (getIntent().getBooleanExtra("alarm_force_radio", false) && supportsModernHttps()
+                    && !"music".equals(pref("alarm_source", "radio"))) put("radio_enabled", true);
         }
 
         folderE.setText(pref("folder", ""));
@@ -268,15 +269,20 @@ public class MainActivity extends Activity {
         startClock();
         bootWeather();
 
-        linksFromPrefs();
-        if (links.size() > 0) renderLinks();
+        if (supportsModernHttps()) {
+            linksFromPrefs();
+            if (links.size() > 0) renderLinks();
+            loadRadioStations();
+        } else {
+            links.clear(); linkPhotos.clear();
+            put("alarm_source", "music"); put("radio_enabled", false);
+        }
         requestStorageIfNeeded();
         scheduleDailyAlarms(this);
-        loadRadioStations();
-        if (alarmLaunchPending && "music".equals(pref("alarm_source", "radio"))) { radioRequested = false; stopRadio(); scanMusicFolder(true); }
-        else if (prefB("radio_enabled", false) && pref("radio_station_url", "").length() > 0) {
-            radioRequested = true;
-            startRadio(pref("radio_station_url", ""));
+        if (alarmLaunchPending && (!supportsModernHttps() || "music".equals(pref("alarm_source", "radio")))) {
+            radioRequested = false; stopRadio(); scanMusicFolder(true);
+        } else if (supportsModernHttps() && prefB("radio_enabled", false) && pref("radio_station_url", "").length() > 0) {
+            radioRequested = true; startRadio(pref("radio_station_url", ""));
         }
     }
 
@@ -288,10 +294,11 @@ public class MainActivity extends Activity {
             alarmLaunchPending = true;
             alarmOverrideActive = prefL("alarm_override_until", 0L) > System.currentTimeMillis();
             boolean forceRadio = intent.getBooleanExtra("alarm_force_radio", false);
-            boolean musicAlarm = forceRadio && "music".equals(pref("alarm_source", "radio"));
-            if (forceRadio) put("radio_enabled", !musicAlarm);
+            boolean musicAlarm = forceRadio && (!supportsModernHttps() || "music".equals(pref("alarm_source", "radio")));
+            if (!supportsModernHttps()) put("alarm_source", "music");
+            if (forceRadio) put("radio_enabled", supportsModernHttps() && !musicAlarm);
             if (musicAlarm) { radioRequested = false; stopRadio(); scanMusicFolder(true); }
-            else { radioRequested = prefB("radio_enabled", false); String url = pref("radio_station_url", ""); if (radioRequested && url.length() > 0) startRadio(url); }
+            else if (supportsModernHttps()) { radioRequested = prefB("radio_enabled", false); String url = pref("radio_station_url", ""); if (radioRequested && url.length() > 0) startRadio(url); }
             ui.postDelayed(new Runnable() { public void run() { maybeAutoStart(); } }, 700L);
         }
     }
@@ -883,6 +890,7 @@ public class MainActivity extends Activity {
         musicStatusT = mkStatus(); panelBox.addView(musicStatusT, vp());
         panelBox.addView(mkText("Поддерживаются форматы, которые умеет декодировать MediaPlayer на этом устройстве.", 11f, 0xff9eafc2, false), vp());
 
+        if (supportsModernHttps()) {
         panelBox.addView(mkSection("ОНЛАЙН-РАДИО  /  INTERNET RADIO"), vp());
         panelBox.addView(mkLabel("Радиостанция (список Radio-Browser, Россия):"), vp());
         radioStationS = new Spinner(this);
@@ -912,6 +920,7 @@ public class MainActivity extends Activity {
                 applyRadioEnabled(checked);
             }
         });
+        }
 
         panelBox.addView(mkSection("ЗАПУСК УСТРОЙСТВА  /  STARTUP"), vp());
         autoStartC = mkCheck("Автозапуск PhotoFrame при включении планшета", prefB("autostart_enabled", false));
@@ -947,20 +956,24 @@ public class MainActivity extends Activity {
         panelBox.addView(mkText("Вне расписания приложение скрывает показ и убирает принудительное удержание экрана. Само устройство должно быть настроено на автоматическое пробуждение, если оно поддерживает такую функцию.", 11f, 0xff9eafc2, false), vp());
 
         panelBox.addView(mkSection("БУДИЛЬНИК  /  ALARM"), vp());
-        panelBox.addView(mkLabel("Источник звука будильника"), vp());
-        alarmSourceS = new Spinner(this);
-        ArrayAdapter<String> alarmSourceAdapter = new ArrayAdapter<String>(this, android.R.layout.simple_spinner_item, new String[]{"Радио", "Локальная музыка"});
-        alarmSourceAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
-        alarmSourceS.setAdapter(alarmSourceAdapter); alarmSourceS.setSelection("music".equals(pref("alarm_source", "radio")) ? 1 : 0, false);
-        alarmSourceS.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() { public void onItemSelected(AdapterView<?> p, View v, int pos, long id) { put("alarm_source", pos == 1 ? "music" : "radio"); } public void onNothingSelected(AdapterView<?> p) { } });
-        panelBox.addView(alarmSourceS, vp());
+        if (supportsModernHttps()) {
+            panelBox.addView(mkLabel("Источник звука будильника"), vp());
+            alarmSourceS = new Spinner(this);
+            ArrayAdapter<String> alarmSourceAdapter = new ArrayAdapter<String>(this, android.R.layout.simple_spinner_item, new String[]{"Радио", "Локальная музыка"});
+            alarmSourceAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+            alarmSourceS.setAdapter(alarmSourceAdapter); alarmSourceS.setSelection("music".equals(pref("alarm_source", "radio")) ? 1 : 0, false);
+            alarmSourceS.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() { public void onItemSelected(AdapterView<?> p, View v, int pos, long id) { put("alarm_source", pos == 1 ? "music" : "radio"); } public void onNothingSelected(AdapterView<?> p) { } });
+            panelBox.addView(alarmSourceS, vp());
+        } else put("alarm_source", "music");
         alarmEnabledC = mkCheck("Включать слайдшоу по будильнику", prefB("alarm_enabled", false));
         panelBox.addView(alarmEnabledC, vp());
         Button alarmTimeB = mkBtn("Время будильника");
         alarmTimeT = mkText(pref("alarm_time", "07:00"), 16f, 0xffe4eaf2, true);
         panelBox.addView(alarmTimeB, vp());
         panelBox.addView(alarmTimeT, vp());
-        panelBox.addView(mkText("Каждый день в указанное время экран включится и запустится слайдшоу. Источник звука выбирается выше: радио или музыка из выбранной папки.", 11f, 0xff9eafc2, false), vp());
+        panelBox.addView(mkText(supportsModernHttps()
+                ? "Каждый день в указанное время экран включится и запустится слайдшоу. Источник звука выбирается выше."
+                : "Каждый день в указанное время экран включится и запустится слайдшоу. Звук будильника — музыка из выбранной локальной папки.", 11f, 0xff9eafc2, false), vp());
         alarmEnabledC.setOnCheckedChangeListener(new android.widget.CompoundButton.OnCheckedChangeListener() {
             public void onCheckedChanged(android.widget.CompoundButton button, boolean checked) {
                 put("alarm_enabled", checked); scheduleDailyAlarms(MainActivity.this);
@@ -1022,6 +1035,7 @@ public class MainActivity extends Activity {
         gStatus = mkStatus();
         panelBox.addView(gStatus, vp());
 
+        if (supportsModernHttps()) {
         panelBox.addView(mkSection("ОБЛАКО  /  YANDEX DISK"), vp());
         linkE = mkInput();
         linkE.setHint("https://disk.yandex.ru/d/...");
@@ -1065,6 +1079,7 @@ public class MainActivity extends Activity {
         panelBox.addView(linksT, vp());
         linkStatus = mkStatus();
         panelBox.addView(linkStatus, vp());
+        }
 
         Button showB = mkBtn("Показ");
         panelBox.addView(showB, vp());
@@ -1356,6 +1371,7 @@ public class MainActivity extends Activity {
     }
 
     private void loadRadioStations() {
+        if (!supportsModernHttps()) return;
         if (radioStatusT != null) radioStatus("Загружаю список радиостанций…", false);
         ioPool.execute(new Runnable() {
             public void run() {
@@ -1544,6 +1560,7 @@ public class MainActivity extends Activity {
     }
 
     private void applyRadioEnabled(boolean enabled) {
+        if (!supportsModernHttps()) enabled = false;
         radioRequested = enabled;
         put("radio_enabled", enabled);
         if (enabled) {
@@ -1643,7 +1660,7 @@ public class MainActivity extends Activity {
         excludeE.setText("");
         intervalE.setText("6");
         cityE.setText("");
-        linkE.setText("");
+        if (linkE != null) linkE.setText("");
         shuffleC.setChecked(true);
         fadeC.setChecked(true);
         slideC.setChecked(false);
@@ -1656,7 +1673,8 @@ public class MainActivity extends Activity {
         if (autoStartC != null) autoStartC.setChecked(false);
         if (radioEnabledC != null) radioEnabledC.setChecked(false);
         if (musicFolderE != null) musicFolderE.setText("");
-        if (alarmSourceS != null) alarmSourceS.setSelection(0, false);
+        if (alarmSourceS != null) alarmSourceS.setSelection(1, false);
+        else if (!supportsModernHttps()) put("alarm_source", "music");
         if (protectC != null) protectC.setChecked(false);
         updateScheduleLabels();
         scheduleIsActive = true;
@@ -1683,19 +1701,21 @@ public class MainActivity extends Activity {
     private static final int FILL_LEGACY_BLUR = 2;
     private static final int FILL_AMBIENT = 3;
     private static final int FILL_SOFT_BLUR = 4;
-    private static final int FILL_FULL_BLUR = 5;
+    private static final int FILL_LEGACY_FULL_BLUR = 5;
 
     private boolean supportsAmbiLight() {
         return android.os.Build.VERSION.SDK_INT >= 21;
     }
 
+    private boolean supportsModernHttps() { return android.os.Build.VERSION.SDK_INT >= 19; }
+
     private String[] fillModeLabels() {
         if (supportsAmbiLight()) {
             return new String[]{"Выключено", "AmbiLight — цветовая подсветка", "Ambient — растянутое фото",
-                    "Soft Blur — мягкое размытие", "Full Blur — сильное размытие"};
+                    "Soft Blur — мягкое размытие"};
         }
         return new String[]{"Выключено", "Ambient — растянутое фото",
-                "Soft Blur — мягкое размытие", "Full Blur — сильное размытие"};
+                "Soft Blur — мягкое размытие"};
     }
 
     private int fillModeForSelection(int position) {
@@ -1703,21 +1723,19 @@ public class MainActivity extends Activity {
             if (position == 1) return FILL_AMBILIGHT;
             if (position == 2) return FILL_AMBIENT;
             if (position == 3) return FILL_SOFT_BLUR;
-            if (position == 4) return FILL_FULL_BLUR;
             return FILL_OFF;
         }
         if (position == 1) return FILL_AMBIENT;
         if (position == 2) return FILL_SOFT_BLUR;
-        if (position == 3) return FILL_FULL_BLUR;
         return FILL_OFF;
     }
 
     private int normalizeFillMode(int mode) {
         // Старый режим 2 был размытым увеличенным фото: переносим его в Soft Blur.
-        if (mode == FILL_LEGACY_BLUR) mode = FILL_SOFT_BLUR;
+        if (mode == FILL_LEGACY_BLUR || mode == FILL_LEGACY_FULL_BLUR) mode = FILL_SOFT_BLUR;
         if (!supportsAmbiLight() && mode == FILL_AMBILIGHT) mode = FILL_AMBIENT;
         if (mode != FILL_OFF && mode != FILL_AMBILIGHT && mode != FILL_AMBIENT
-                && mode != FILL_SOFT_BLUR && mode != FILL_FULL_BLUR) return FILL_OFF;
+                && mode != FILL_SOFT_BLUR) return FILL_OFF;
         return mode;
     }
 
@@ -1727,12 +1745,10 @@ public class MainActivity extends Activity {
             if (mode == FILL_AMBILIGHT) return 1;
             if (mode == FILL_AMBIENT) return 2;
             if (mode == FILL_SOFT_BLUR) return 3;
-            if (mode == FILL_FULL_BLUR) return 4;
             return 0;
         }
         if (mode == FILL_AMBIENT) return 1;
         if (mode == FILL_SOFT_BLUR) return 2;
-        if (mode == FILL_FULL_BLUR) return 3;
         return 0;
     }
 
@@ -1821,13 +1837,22 @@ public class MainActivity extends Activity {
         }
         if (prepared != null) newLayer.setBitmap(prepared);
         else newLayer.setEffect(source, mode);
-        newLayer.setBackgroundColor(Color.BLACK);
+        newLayer.setBackgroundColor(Color.TRANSPARENT);
         newLayer.setAlpha(0f);
         newLayer.setVisibility(View.VISIBLE);
         oldLayer.setVisibility(View.VISIBLE);
         android.util.Log.i("PF_FILL_DIAG", "LAYER_ASSIGNED new=" + viewDiag(newLayer)
                 + " old=" + viewDiag(oldLayer) + " fillFront=" + fillFront);
-        ObjectAnimator fadeIn = ObjectAnimator.ofFloat(newLayer, "alpha", 0f, mode == 1 ? 0.96f : 0.92f);
+        if (android.os.Build.VERSION.SDK_INT < 19) {
+            newLayer.setAlpha(1f);
+            clearFillLayer(oldLayer);
+            oldLayer.setAlpha(0f);
+            oldLayer.setVisibility(View.INVISIBLE);
+            fillFront = !fillFront;
+            android.util.Log.i("PF_FILL_DIAG", "LEGACY_DIRECT_COMPOSITION new=" + viewDiag(newLayer));
+            return;
+        }
+        ObjectAnimator fadeIn = ObjectAnimator.ofFloat(newLayer, "alpha", 0f, 1f);
         ObjectAnimator fadeOut = ObjectAnimator.ofFloat(oldLayer, "alpha", oldLayer.getAlpha(), 0f);
         android.animation.AnimatorSet set = new android.animation.AnimatorSet();
         set.playTogether(fadeIn, fadeOut);
@@ -1902,8 +1927,7 @@ public class MainActivity extends Activity {
 
             float scale = Math.max((float) width / bitmap.getWidth(),
                     (float) height / bitmap.getHeight());
-            float spread = mode == FILL_FULL_BLUR ? 1.075f
-                    : (mode == FILL_SOFT_BLUR ? 1.035f : 1f);
+            float spread = mode == FILL_SOFT_BLUR ? 1.035f : 1f;
             float drawW = bitmap.getWidth() * scale * spread;
             float drawH = bitmap.getHeight() * scale * spread;
             float left = (width - drawW) * 0.5f;
@@ -1913,27 +1937,15 @@ public class MainActivity extends Activity {
             canvas.clipRect(0, 0, width, height);
             if (mode == FILL_AMBIENT) {
                 drawPass(canvas, bitmap, left, top, drawW, drawH, 255);
-                drawOverlay(canvas, width, height, 85);
+                drawOverlay(canvas, width, height, 45);
             } else if (mode == FILL_SOFT_BLUR) {
                 float d = Math.max(2f, Math.min(width, height) * 0.0045f);
-                drawPass(canvas, bitmap, left, top, drawW, drawH, 72);
+                drawPass(canvas, bitmap, left, top, drawW, drawH, 255);
                 drawPass(canvas, bitmap, left - d, top, drawW, drawH, 42);
                 drawPass(canvas, bitmap, left + d, top, drawW, drawH, 42);
                 drawPass(canvas, bitmap, left, top - d, drawW, drawH, 42);
                 drawPass(canvas, bitmap, left, top + d, drawW, drawH, 42);
-                drawOverlay(canvas, width, height, 68);
-            } else if (mode == FILL_FULL_BLUR) {
-                float d = Math.max(4f, Math.min(width, height) * 0.009f);
-                drawPass(canvas, bitmap, left, top, drawW, drawH, 58);
-                drawPass(canvas, bitmap, left - d, top, drawW, drawH, 34);
-                drawPass(canvas, bitmap, left + d, top, drawW, drawH, 34);
-                drawPass(canvas, bitmap, left, top - d, drawW, drawH, 34);
-                drawPass(canvas, bitmap, left, top + d, drawW, drawH, 34);
-                drawPass(canvas, bitmap, left - d, top - d, drawW, drawH, 24);
-                drawPass(canvas, bitmap, left + d, top - d, drawW, drawH, 24);
-                drawPass(canvas, bitmap, left - d, top + d, drawW, drawH, 24);
-                drawPass(canvas, bitmap, left + d, top + d, drawW, drawH, 24);
-                drawOverlay(canvas, width, height, 85);
+                drawOverlay(canvas, width, height, 24);
             }
             canvas.restoreToCount(save);
         }
@@ -3994,7 +4006,7 @@ public class MainActivity extends Activity {
             folderE.setText(f);
             scanFolder(true);
         }
-        if (links.size() > 0) fetchLinks();
+        if (supportsModernHttps() && links.size() > 0) fetchLinks();
     }
 
     /* ---------- Яндекс Диск (нативно; TLS 1.2 включается принудительно для Android 4.1–4.4) ---------- */
@@ -4014,6 +4026,7 @@ public class MainActivity extends Activity {
     }
 
     private void renderLinks() {
+        if (linksT == null) return;
         if (links.size() == 0) {
             linksT.setText("Ссылок нет. Фото с Диска подгружаются автоматически.");
         } else {
@@ -4024,6 +4037,7 @@ public class MainActivity extends Activity {
     }
 
     private void fetchLinks() {
+        if (!supportsModernHttps()) return;
         final List<String> snapshot = new ArrayList<String>(links);
         if (snapshot.isEmpty()) {
             linkPhotos.clear();

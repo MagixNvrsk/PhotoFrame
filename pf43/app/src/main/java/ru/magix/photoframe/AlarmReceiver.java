@@ -16,9 +16,15 @@ public class AlarmReceiver extends BroadcastReceiver {
         if (alarm && !p.getBoolean("alarm_enabled", false)) return;
         if (!alarm && !p.getBoolean("schedule_enabled", false)) return;
         MainActivity.setAlarmOverrideUntil(context);
-        // Источник звука будильника выбирается отдельно от обычного состояния радио.
-        boolean useMusic = alarm && "music".equals(p.getString("alarm_source", "radio"));
-        if (alarm) p.edit().putBoolean("radio_enabled", !useMusic).commit();
+        // На Android 4.0–4.3 сетевые источники недоступны: будильник всегда
+        // использует локальную музыку независимо от старых сохранённых настроек.
+        boolean legacyAndroid = android.os.Build.VERSION.SDK_INT < 19;
+        boolean useMusic = alarm && (legacyAndroid || "music".equals(p.getString("alarm_source", "radio")));
+        if (alarm) {
+            android.content.SharedPreferences.Editor edit = p.edit().putBoolean("radio_enabled", !useMusic);
+            if (legacyAndroid) edit.putString("alarm_source", "music");
+            edit.commit();
+        }
         Intent launch = new Intent(context, MainActivity.class);
         launch.putExtra("alarm_start_show", true);
         launch.putExtra("alarm_force_radio", alarm);
