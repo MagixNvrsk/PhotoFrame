@@ -32,3 +32,6 @@ APK после успешной сборки: `pf43\app\build\outputs\apk\debug\
 ## Ближайшие задачи разработки
 
 Актуальный список и порядок работ находятся в [agent.md](agent.md).
+
+
+Radio playlist export uses the Android system save picker where available, with a legacy-storage fallback on older Android versions.
