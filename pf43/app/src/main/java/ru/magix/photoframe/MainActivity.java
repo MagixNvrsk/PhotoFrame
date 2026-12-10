@@ -148,7 +148,9 @@ public class MainActivity extends Activity {
     private CheckBox shuffleC, fadeC, slideC, kenC, darkC, scheduleC, protectC, autoStartC;
     private TextView scheduleStartT, scheduleEndT, alarmTimeT;
     private CheckBox alarmEnabledC;
-    private Spinner radioStationS;
+    private Spinner radioStationS, radioGenreS;
+    private Button radioFavoriteB;
+    private final List<RadioStation> radioVisibleStations = new ArrayList<RadioStation>();
     private CheckBox radioEnabledC;
     private TextView radioStatusT;
     private RadioIconView radioIcon;
@@ -165,6 +167,8 @@ public class MainActivity extends Activity {
     private final Handler ui = new Handler();
     // Сетевые запросы/сканирование не блокируют очередь декодирования кадров.
     private final ExecutorService ioPool = Executors.newSingleThreadExecutor();
+    // Загрузка и последовательная проверка радиостанций выполняются отдельно от остальных сетевых задач.
+    private final ExecutorService radioPool = Executors.newSingleThreadExecutor();
     // Сканирование изолировано от сетевых и вспомогательных IO-задач.
     // Очередь ограничена: новое сканирование важнее устаревшего.
     private final ThreadPoolExecutor scanPool = new ThreadPoolExecutor(
@@ -970,7 +974,18 @@ public class MainActivity extends Activity {
 
         if (supportsModernHttps()) {
         panelBox.addView(mkSection("ОНЛАЙН-РАДИО  /  INTERNET RADIO"), vp());
-        panelBox.addView(mkLabel("Радиостанция (список Radio-Browser, Россия):"), vp());
+        panelBox.addView(mkLabel("Жанр:"), vp());
+        radioGenreS = new Spinner(this);
+        ArrayAdapter<String> genreAdapter = new ArrayAdapter<String>(this, android.R.layout.simple_spinner_item,
+                new String[]{"Загрузка жанров…"});
+        genreAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        radioGenreS.setAdapter(genreAdapter);
+        radioGenreS.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            public void onItemSelected(AdapterView<?> av, View v, int pos, long id) { if (radioSpinnerReady) showRadioGenre(pos); }
+            public void onNothingSelected(AdapterView<?> av) { }
+        });
+        panelBox.addView(radioGenreS, vp());
+        panelBox.addView(mkLabel("Радиостанция:"), vp());
         radioStationS = new Spinner(this);
         ArrayAdapter<String> radioAdapter = new ArrayAdapter<String>(this, android.R.layout.simple_spinner_item,
                 new String[]{"Загрузка списка радиостанций…"});
@@ -978,17 +993,26 @@ public class MainActivity extends Activity {
         radioStationS.setAdapter(radioAdapter);
         radioStationS.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
             public void onItemSelected(AdapterView<?> av, View v, int pos, long id) {
-                if (!radioSpinnerReady || pos < 0 || pos >= radioStations.size()) return;
-                RadioStation station = radioStations.get(pos);
-                radioCurrentIndex = pos;
+                if (!radioSpinnerReady || pos < 0 || pos >= radioVisibleStations.size()) return;
+                RadioStation station = radioVisibleStations.get(pos);
+                radioCurrentIndex = radioStations.indexOf(station);
                 radioFailoverTried = 0;
                 put("radio_station_url", station.url);
                 put("radio_station_name", station.name);
+                refreshRadioFavoriteButton();
                 if (radioRequested) startRadio(station.url);
             }
             public void onNothingSelected(AdapterView<?> av) { }
         });
         panelBox.addView(radioStationS, vp());
+        radioFavoriteB = mkBtn("☆ Добавить в избранное");
+        panelBox.addView(radioFavoriteB, vp());
+        radioFavoriteB.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                if (radioCurrentIndex < 0 || radioCurrentIndex >= radioStations.size()) return;
+                toggleRadioFavorite(radioStations.get(radioCurrentIndex));
+            }
+        });
         radioEnabledC = mkCheck("Воспроизводить звук радио", prefB("radio_enabled", false));
         panelBox.addView(radioEnabledC, vp());
         radioStatusT = mkStatus();
@@ -1443,88 +1467,226 @@ public class MainActivity extends Activity {
     private class IconButtonView extends View{private final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);private final boolean forward;IconButtonView(Context c,boolean f){super(c);forward=f;setClickable(true);setFocusable(true);}protected void onDraw(Canvas c){super.onDraw(c);float x=getWidth()/2f,y=getHeight()/2f;p.setColor(Color.WHITE);p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(dp(2.5f));p.setStrokeCap(Paint.Cap.ROUND);p.setStrokeJoin(Paint.Join.ROUND);Path a=new Path();if(forward){a.moveTo(x-dp(6),y-dp(11));a.lineTo(x+dp(5),y);a.lineTo(x-dp(6),y+dp(11));}else{a.moveTo(x+dp(6),y-dp(11));a.lineTo(x-dp(5),y);a.lineTo(x+dp(6),y+dp(11));}c.drawPath(a,p);}}
 
     private static class RadioStation {
+        final String uuid;
         final String name;
         final String url;
-        RadioStation(String name, String url) { this.name = name; this.url = url; }
+        final String genre;
+        RadioStation(String uuid, String name, String url, String genre) {
+            this.uuid = uuid == null ? "" : uuid;
+            this.name = name == null || name.length() == 0 ? "Радиостанция" : name;
+            this.url = url;
+            this.genre = genre == null || genre.length() == 0 ? "Без жанра" : genre;
+        }
     }
 
     private void loadRadioStations() {
         if (!supportsModernHttps()) return;
-        if (radioStatusT != null) radioStatus("Загружаю список радиостанций…", false);
-        ioPool.execute(new Runnable() {
+        if (radioStatusT != null) radioStatus("Загружаю плейлист Radio Browser…", false);
+        radioPool.execute(new Runnable() {
             public void run() {
                 final List<RadioStation> loaded = new ArrayList<RadioStation>();
                 HttpURLConnection connection = null;
                 BufferedReader reader = null;
                 try {
-                    URL url = new URL("https://de1.api.radio-browser.info/m3u/stations/bycountry/Russia");
-                    connection = (HttpURLConnection) url.openConnection();
-                    if (connection instanceof HttpsURLConnection) {
-                        ((HttpsURLConnection) connection).setSSLSocketFactory(tlsFactory());
-                    }
+                    URL api = new URL("https://de1.api.radio-browser.info/json/stations/search?countrycode=RU&hidebroken=true&order=clickcount&limit=100000");
+                    connection = (HttpURLConnection) api.openConnection();
+                    if (connection instanceof HttpsURLConnection) ((HttpsURLConnection) connection).setSSLSocketFactory(tlsFactory());
                     connection.setConnectTimeout(18000);
-                    connection.setReadTimeout(25000);
+                    connection.setReadTimeout(45000);
                     connection.setRequestProperty("User-Agent", "PhotoFrame/1.5 (Android)");
-                    connection.setRequestProperty("Accept", "audio/x-mpegurl, application/vnd.apple.mpegurl, */*");
+                    connection.setRequestProperty("Accept", "application/json");
                     InputStream in = connection.getInputStream();
                     reader = new BufferedReader(new InputStreamReader(in, "UTF-8"));
-                    String line;
-                    String name = null;
-                    while ((line = reader.readLine()) != null && loaded.size() < 3000) {
-                        line = line.trim();
-                        if (line.length() == 0) continue;
-                        if (line.startsWith("#EXTINF:")) {
-                            int comma = line.indexOf(',');
-                            name = comma >= 0 && comma + 1 < line.length() ? line.substring(comma + 1).trim() : "Радиостанция";
-                        } else if (!line.startsWith("#") && (line.startsWith("http://") || line.startsWith("https://"))) {
-                            String stationName = name == null || name.length() == 0 ? hostName(line) : name;
-                            loaded.add(new RadioStation(stationName, line));
-                            name = null;
-                        }
+                    StringBuilder body = new StringBuilder();
+                    char[] buf = new char[16384];
+                    int n;
+                    while ((n = reader.read(buf)) != -1) body.append(buf, 0, n);
+                    JSONArray array = new JSONArray(body.toString());
+                    for (int i = 0; i < array.length(); i++) {
+                        JSONObject item = array.optJSONObject(i);
+                        if (item == null) continue;
+                        String stream = item.optString("url_resolved", "");
+                        if (stream.length() == 0) stream = item.optString("url", "");
+                        if (!stream.startsWith("http://") && !stream.startsWith("https://")) continue;
+                        String tags = item.optString("tags", "");
+                        String genre = firstRadioGenre(tags);
+                        loaded.add(new RadioStation(item.optString("stationuuid", ""),
+                                item.optString("name", "Радиостанция"), stream, genre));
                     }
                 } catch (final Throwable error) {
                     ui.post(new Runnable() { public void run() {
-                        radioStatus("Не удалось загрузить список. Проверьте интернет-соединение.", true);
+                        radioStatus("Не удалось загрузить плейлист Radio Browser. Проверьте интернет.", true);
                     }});
+                    return;
                 } finally {
                     if (reader != null) try { reader.close(); } catch (Throwable ignored) { }
                     if (connection != null) connection.disconnect();
                 }
-                if (loaded.size() > 0) {
-                    Collections.sort(loaded, new java.util.Comparator<RadioStation>() {
-                        public int compare(RadioStation a, RadioStation b) { return a.name.compareToIgnoreCase(b.name); }
-                    });
-                    ui.post(new Runnable() { public void run() { showRadioStations(loaded); }});
+                if (loaded.isEmpty()) {
+                    radioStatus("Radio Browser вернул пустой список станций.", true);
+                    return;
                 }
+                radioStatus("Загружено " + loaded.size() + " станций. Проверяю доступность в фоне…", false);
+                List<RadioStation> valid = new ArrayList<RadioStation>();
+                int checked = 0;
+                for (int i = 0; i < loaded.size(); i++) {
+                    if (Thread.currentThread().isInterrupted()) return;
+                    RadioStation station = loaded.get(i);
+                    if (isRadioStationReachable(station.url)) valid.add(station);
+                    checked++;
+                    if (checked % 50 == 0) {
+                        final int done = checked, total = loaded.size(), good = valid.size();
+                        radioStatus("Проверка станций: " + done + " из " + total + " · доступно " + good, false);
+                    }
+                }
+                Collections.sort(valid, new java.util.Comparator<RadioStation>() {
+                    public int compare(RadioStation a, RadioStation b) {
+                        int g = a.genre.compareToIgnoreCase(b.genre);
+                        return g != 0 ? g : a.name.compareToIgnoreCase(b.name);
+                    }
+                });
+                final List<RadioStation> result = valid;
+                ui.post(new Runnable() { public void run() {
+                    showRadioStations(result);
+                    radioStatus("Проверка завершена: " + result.size() + " доступных станций из " + loaded.size() + ".", false);
+                }});
             }
         });
     }
 
-    private String hostName(String streamUrl) {
-        try { return Uri.parse(streamUrl).getHost(); } catch (Throwable ignored) { return "Радиостанция"; }
+    private String firstRadioGenre(String tags) {
+        if (tags == null || tags.trim().length() == 0) return "Без жанра";
+        String[] parts = tags.split(",");
+        for (int i = 0; i < parts.length; i++) {
+            String tag = parts[i].trim().toLowerCase(java.util.Locale.US);
+            if (tag.length() > 0) return tag;
+        }
+        return "Без жанра";
+    }
+
+    private boolean isRadioStationReachable(String streamUrl) {
+        HttpURLConnection c = null;
+        try {
+            c = (HttpURLConnection) new URL(streamUrl).openConnection();
+            if (c instanceof HttpsURLConnection) ((HttpsURLConnection) c).setSSLSocketFactory(tlsFactory());
+            c.setConnectTimeout(2500);
+            c.setReadTimeout(2500);
+            c.setInstanceFollowRedirects(true);
+            c.setRequestMethod("GET");
+            c.setRequestProperty("User-Agent", "PhotoFrame/1.5 (Android)");
+            c.setRequestProperty("Range", "bytes=0-0");
+            int code = c.getResponseCode();
+            return code >= 200 && code < 400;
+        } catch (Throwable ignored) {
+            return false;
+        } finally {
+            if (c != null) c.disconnect();
+        }
+    }
+
+    private java.util.Set<String> radioFavoriteIds() {
+        java.util.Set<String> ids = new java.util.HashSet<String>();
+        try {
+            JSONArray a = new JSONArray(pref("radio_favorites", "[]"));
+            for (int i = 0; i < a.length(); i++) ids.add(a.getString(i));
+        } catch (Throwable ignored) { }
+        return ids;
+    }
+
+    private boolean isRadioFavorite(RadioStation station) {
+        return station != null && station.uuid.length() > 0 && radioFavoriteIds().contains(station.uuid);
+    }
+
+    private void toggleRadioFavorite(RadioStation station) {
+        if (station == null || station.uuid.length() == 0) {
+            radioStatus("У этой станции нет идентификатора для сохранения.", true);
+            return;
+        }
+        java.util.Set<String> ids = radioFavoriteIds();
+        if (ids.contains(station.uuid)) ids.remove(station.uuid); else ids.add(station.uuid);
+        JSONArray a = new JSONArray();
+        for (String id : ids) a.put(id);
+        put("radio_favorites", a.toString());
+        refreshRadioFavoriteButton();
+        if (radioGenreS != null && radioGenreS.getSelectedItemPosition() == 1) showRadioGenre(1);
+    }
+
+    private void refreshRadioFavoriteButton() {
+        if (radioFavoriteB == null || radioCurrentIndex < 0 || radioCurrentIndex >= radioStations.size()) return;
+        radioFavoriteB.setText(isRadioFavorite(radioStations.get(radioCurrentIndex))
+                ? "★ Убрать из избранного" : "☆ Добавить в избранное");
+    }
+
+    private void showRadioGenre(int genrePosition) {
+        if (radioGenreS == null || radioStationS == null) return;
+        String selectedGenre = String.valueOf(radioGenreS.getSelectedItem());
+        radioVisibleStations.clear();
+        for (int i = 0; i < radioStations.size(); i++) {
+            RadioStation station = radioStations.get(i);
+            if (genrePosition == 1) {
+                if (isRadioFavorite(station)) radioVisibleStations.add(station);
+            } else if (genrePosition == 0 || station.genre.equals(selectedGenre)) {
+                radioVisibleStations.add(station);
+            }
+        }
+        List<String> names = new ArrayList<String>();
+        for (int i = 0; i < radioVisibleStations.size(); i++) names.add(radioVisibleStations.get(i).name);
+        if (names.isEmpty()) names.add(genrePosition == 1 ? "В избранном пока пусто" : "Нет станций");
+        ArrayAdapter<String> adapter = new ArrayAdapter<String>(this, android.R.layout.simple_spinner_item, names);
+        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        radioSpinnerReady = false;
+        radioStationS.setAdapter(adapter);
+        int selected = 0;
+        String saved = pref("radio_station_url", "");
+        for (int i = 0; i < radioVisibleStations.size(); i++) if (radioVisibleStations.get(i).url.equals(saved)) { selected = i; break; }
+        if (!radioVisibleStations.isEmpty()) radioStationS.setSelection(selected, false);
+        radioSpinnerReady = true;
+        if (!radioVisibleStations.isEmpty()) {
+            RadioStation station = radioVisibleStations.get(selected);
+            radioCurrentIndex = radioStations.indexOf(station);
+            refreshRadioFavoriteButton();
+        }
     }
 
     private void showRadioStations(List<RadioStation> stations) {
         radioStations.clear();
         radioStations.addAll(stations);
-        if (radioStationS == null) return;
-        List<String> names = new ArrayList<String>();
-        for (RadioStation station : stations) names.add(station.name);
-        ArrayAdapter<String> adapter = new ArrayAdapter<String>(this, android.R.layout.simple_spinner_item, names);
-        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
-        radioStationS.setAdapter(adapter);
-        String selected = pref("radio_station_url", "");
-        int selectedIndex = 0;
-        for (int i = 0; i < stations.size(); i++) if (stations.get(i).url.equals(selected)) { selectedIndex = i; break; }
-        radioCurrentIndex = selectedIndex;
+        if (radioStationS == null || radioGenreS == null) return;
+        java.util.Set<String> genreSet = new java.util.TreeSet<String>(String.CASE_INSENSITIVE_ORDER);
+        for (int i = 0; i < stations.size(); i++) genreSet.add(stations.get(i).genre);
+        List<String> genres = new ArrayList<String>();
+        genres.add("Все жанры");
+        genres.add("★ Избранное");
+        genres.addAll(genreSet);
+        ArrayAdapter<String> genreAdapter = new ArrayAdapter<String>(this, android.R.layout.simple_spinner_item, genres);
+        genreAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        radioSpinnerReady = false;
+        radioGenreS.setAdapter(genreAdapter);
+        radioGenreS.setSelection(0, false);
         radioSpinnerReady = true;
-        radioStationS.setSelection(selectedIndex, false);
-        if (selected.length() == 0 && stations.size() > 0) {
-            put("radio_station_url", stations.get(0).url);
-            put("radio_station_name", stations.get(0).name);
+        showRadioGenre(0);
+        String selected = pref("radio_station_url", "");
+        for (int i = 0; i < stations.size(); i++) if (stations.get(i).url.equals(selected)) {
+            radioCurrentIndex = i;
+            put("radio_station_name", stations.get(i).name);
+            break;
         }
-        radioStatus(stations.size() + " радиостанций загружено", false);
+        radioStatus(stations.size() + " доступных радиостанций загружено", false);
         if (radioEnabledC != null) radioEnabledC.setChecked(prefB("radio_enabled", false));
+        refreshRadioFavoriteButton();
+    }
+
+    private void syncRadioSpinnerSelection() {
+        if (radioStationS == null) return;
+        for (int i = 0; i < radioVisibleStations.size(); i++) {
+            if (radioStations.indexOf(radioVisibleStations.get(i)) == radioCurrentIndex) {
+                boolean ready = radioSpinnerReady;
+                radioSpinnerReady = false;
+                radioStationS.setSelection(i, false);
+                radioSpinnerReady = ready;
+                return;
+            }
+        }
     }
 
     private void radioStatus(final String message, final boolean error) {
@@ -1592,26 +1754,22 @@ public class MainActivity extends Activity {
             radioStatus(reason + ". Список станций пуст.", true);
             return;
         }
-        radioFailoverTried++;
-        if (radioFailoverTried >= radioStations.size()) {
-            radioFailoverTried = 0;
+        // Станция, завершившаяся ошибкой, исключается из текущего рабочего списка.
+        // Избранное хранится отдельно по stationuuid и не теряется.
+        if (radioCurrentIndex >= 0 && radioCurrentIndex < radioStations.size()) {
+            radioStations.remove(radioCurrentIndex);
+        }
+        if (radioStations.isEmpty()) {
+            radioCurrentIndex = -1;
             updateRadioIcon();
-            radioStatus("Не удалось подключиться ни к одной станции. Повтор через 30 секунд.", true);
-            ui.postDelayed(new Runnable() { public void run() {
-                if (radioRequested && radioCurrentIndex >= 0 && !radioStations.isEmpty()) startRadio(radioStations.get(radioCurrentIndex).url);
-            }}, 30000L);
+            radioStatus("Доступных станций больше нет. Обновите плейлист позже.", true);
             return;
         }
-        radioCurrentIndex = (radioCurrentIndex + 1) % radioStations.size();
+        if (radioCurrentIndex >= radioStations.size()) radioCurrentIndex = 0;
         RadioStation next = radioStations.get(radioCurrentIndex);
         put("radio_station_url", next.url);
         put("radio_station_name", next.name);
-        if (radioStationS != null) {
-            boolean ready = radioSpinnerReady;
-            radioSpinnerReady = false;
-            radioStationS.setSelection(radioCurrentIndex, false);
-            radioSpinnerReady = ready;
-        }
+        syncRadioSpinnerSelection();
         updateRadioIcon();
         radioStatus(reason + ". Переключение на " + next.name, true);
         startRadio(next.url);
