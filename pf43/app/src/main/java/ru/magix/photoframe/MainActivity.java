@@ -2072,6 +2072,13 @@ public class MainActivity extends Activity {
         }
     }
 
+    private String viewDiag(View view) {
+        if (view == null) return "null";
+        return "visibility=" + view.getVisibility() + ",alpha=" + view.getAlpha()
+                + ",size=" + view.getWidth() + "x" + view.getHeight()
+                + ",layerType=" + view.getLayerType();
+    }
+
     private void clearFillLayer(FillEffectView layer) {
         if (layer == null) return;
         layer.setBitmap(null);
