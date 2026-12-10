@@ -1526,7 +1526,11 @@ public class MainActivity extends Activity {
                     radioStatus("Radio Browser вернул пустой список станций.", true);
                     return;
                 }
-                radioStatus("Загружено " + loaded.size() + " станций. Проверяю доступность в фоне…", false);
+                final List<RadioStation> initialList = new ArrayList<RadioStation>(loaded);
+                ui.post(new Runnable() { public void run() {
+                    showRadioStations(initialList);
+                    radioStatus("Загружено " + initialList.size() + " станций. Проверяю доступность в фоне…", false);
+                }});
                 List<RadioStation> valid = new ArrayList<RadioStation>();
                 int checked = 0;
                 for (int i = 0; i < loaded.size(); i++) {
@@ -1644,6 +1648,10 @@ public class MainActivity extends Activity {
         if (!radioVisibleStations.isEmpty()) {
             RadioStation station = radioVisibleStations.get(selected);
             radioCurrentIndex = radioStations.indexOf(station);
+            if (pref("radio_station_url", "").length() == 0) {
+                put("radio_station_url", station.url);
+                put("radio_station_name", station.name);
+            }
             refreshRadioFavoriteButton();
         }
     }
