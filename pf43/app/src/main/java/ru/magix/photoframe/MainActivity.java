@@ -160,6 +160,7 @@ public class MainActivity extends Activity {
     private int radioCurrentIndex = -1;
     private int radioFailoverTried = 0;
     private final Runnable radioConnectTimeout = new Runnable() { public void run() { MediaPlayer p = radioPlayer; if (p != null && radioRequested) advanceRadioStation(p, "Тайм-аут подключения"); } };
+    private Runnable radioBufferingTimeout;
     private final List<RadioStation> radioStations = new ArrayList<RadioStation>();
     private Spinner scaleS;
     private TextView phStatus, gStatus, linksT, linkStatus;
@@ -1733,6 +1734,23 @@ public class MainActivity extends Activity {
                     return true;
                 }
             });
+            player.setOnInfoListener(new MediaPlayer.OnInfoListener() {
+                public boolean onInfo(MediaPlayer mp, int what, int extra) {
+                    if (what == MediaPlayer.MEDIA_INFO_BUFFERING_START) {
+                        if (radioBufferingTimeout != null) ui.removeCallbacks(radioBufferingTimeout);
+                        radioBufferingTimeout = new Runnable() {
+                            public void run() {
+                                if (radioPlayer == player && radioRequested) advanceRadioStation(player, "Тайм-аут буферизации");
+                            }
+                        };
+                        ui.postDelayed(radioBufferingTimeout, 15000L);
+                    } else if (what == MediaPlayer.MEDIA_INFO_BUFFERING_END) {
+                        if (radioBufferingTimeout != null) ui.removeCallbacks(radioBufferingTimeout);
+                        radioBufferingTimeout = null;
+                    }
+                    return false;
+                }
+            });
             player.setOnCompletionListener(new MediaPlayer.OnCompletionListener() {
                 public void onCompletion(MediaPlayer mp) {
                     if (radioPlayer == player && radioRequested) advanceRadioStation(player, "Поток завершён");
@@ -1785,6 +1803,8 @@ public class MainActivity extends Activity {
 
     private void stopRadio() {
         ui.removeCallbacks(radioConnectTimeout);
+        if (radioBufferingTimeout != null) ui.removeCallbacks(radioBufferingTimeout);
+        radioBufferingTimeout = null;
         MediaPlayer old = radioPlayer;
         radioPlayer = null;
         if (old != null) {
