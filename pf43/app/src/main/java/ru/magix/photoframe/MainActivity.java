@@ -3649,7 +3649,10 @@ public class MainActivity extends Activity {
         if (outgoing != null) { outgoing.clearAnimation(); outgoing.animate().cancel(); }
 
         releaseLayer(incoming);
-        incoming.setBackgroundColor(Color.BLACK);
+        // Не закрываем фоновый эффект чёрным прямоугольником ImageView.
+        // updateFillBackground() уже выставил прозрачный фон при FIT_CENTER + fill mode.
+        boolean fillBehindPhoto = prefI("fill_mode", 0) != 0 && "contain".equals(pref("scale", "cover"));
+        incoming.setBackgroundColor(fillBehindPhoto ? Color.TRANSPARENT : Color.BLACK);
         incoming.setScaleX(1f);
         incoming.setScaleY(1f);
         incoming.setTranslationX(0f);
