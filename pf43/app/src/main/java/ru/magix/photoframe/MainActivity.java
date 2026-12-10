@@ -1595,17 +1595,18 @@ public class MainActivity extends Activity {
                     radioStatus("Загружено " + initialList.size() + " уникальных станций. Проверяю доступность…", false);
                 }});
                 List<RadioStation> valid = new ArrayList<RadioStation>();
-                // Не сканируем весь каталог из тысяч потоков при каждом запуске.
-                // Первые 80 проверяем фоном; остальные проверяются естественно при воспроизведении.
-                final int validationLimit = Math.min(initialList.size(), 80);
+                // Проверяем весь список уникальных станций строго последовательно.
+                // Map больше не нужен: освобождаем его до длительной сетевой проверки.
+                unique.clear();
+                final int validationLimit = initialList.size();
                 int checked = 0;
                 for (int i = 0; i < validationLimit; i++) {
                     if (Thread.currentThread().isInterrupted()) return;
                     RadioStation station = initialList.get(i);
                     if (isRadioStationReachable(station.url)) valid.add(station);
                     checked++;
-                    if (checked % 50 == 0) {
-                        final int done = checked, total = initialList.size(), good = valid.size();
+                    if (checked % 25 == 0 || checked == validationLimit) {
+                        final int done = checked, total = validationLimit, good = valid.size();
                         radioStatus("Проверка станций: " + done + " из " + total + " · доступно " + good, false);
                     }
                 }
@@ -1613,7 +1614,7 @@ public class MainActivity extends Activity {
                 final List<RadioStation> result = valid;
                 ui.post(new Runnable() { public void run() {
                     showRadioStations(result);
-                    radioStatus("Проверено " + validationLimit + " из " + initialList.size() + " станций; доступны " + result.size() + ". Остальные проверяются при воспроизведении.", false);
+                    radioStatus("Проверка завершена: доступны " + result.size() + " из " + validationLimit + " станций.", false);
                 }});
             }
         });
@@ -1628,13 +1629,28 @@ public class MainActivity extends Activity {
             if (connection instanceof HttpsURLConnection) {
                 ((HttpsURLConnection) connection).setSSLSocketFactory(tlsFactory());
             }
-            connection.setConnectTimeout(1500);
-            connection.setReadTimeout(1500);
+            connection.setConnectTimeout(2500);
+            connection.setReadTimeout(2500);
             connection.setInstanceFollowRedirects(true);
+            connection.setUseCaches(false);
             connection.setRequestMethod("GET");
             connection.setRequestProperty("User-Agent", "PhotoFrame/1.5 (Android)");
             connection.setRequestProperty("Range", "bytes=0-0");
+            connection.setRequestProperty("Connection", "close");
             int code = connection.getResponseCode();
+            // Закрываем входной/ошибочный поток до disconnect, чтобы не оставлять
+            // сокеты и буферы незавершёнными при тысячах последовательных проверок.
+            InputStream response = null;
+            try {
+                response = code >= 400 ? connection.getErrorStream() : connection.getInputStream();
+                if (response != null) {
+                    byte[] one = new byte[1];
+                    response.read(one);
+                }
+            } catch (Throwable ignored) { }
+            finally {
+                if (response != null) try { response.close(); } catch (Throwable ignored) { }
+            }
             return code >= 200 && code < 400;
         } catch (Throwable ignored) {
             return false;
