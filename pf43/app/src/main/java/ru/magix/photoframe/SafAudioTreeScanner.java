@@ -10,7 +10,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 
-/** API 21+ SAF traversal for local audio; isolated from Android 4.x code paths. */
+/** API 21+ SAF traversal for local MP3 files; isolated from Android 4.x code paths. */
 public final class SafAudioTreeScanner {
     private SafAudioTreeScanner() { }
 
@@ -60,8 +60,6 @@ public final class SafAudioTreeScanner {
 
     private static boolean isAudio(String name) {
         String n = name.toLowerCase(java.util.Locale.US);
-        return n.endsWith(".mp3") || n.endsWith(".m4a") || n.endsWith(".aac")
-                || n.endsWith(".ogg") || n.endsWith(".wav") || n.endsWith(".flac")
-                || n.endsWith(".3gp") || n.endsWith(".mid");
+        return n.endsWith(".mp3");
     }
 }
