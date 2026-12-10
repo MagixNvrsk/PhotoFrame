@@ -543,6 +543,8 @@ public class MainActivity extends Activity {
         ui.removeCallbacks(nextRun);
         ui.removeCallbacks(wxRun);
         try { if (activeScan != null) activeScan.cancel(true); } catch (Throwable t) { }
+        // Не оставляем сетевую проверку станций жить после уничтожения Activity.
+        try { radioPool.shutdownNow(); } catch (Throwable t) { }
         try { scanPool.shutdownNow(); } catch (Throwable t) { }
         try { ioPool.shutdownNow(); } catch (Throwable t) { }
         try { cancelPendingDecodeWork(); } catch (Throwable t) { }
@@ -1538,8 +1540,8 @@ public class MainActivity extends Activity {
                                 URL api = new URL(endpoint);
                                 connection = (HttpURLConnection) api.openConnection();
                                 if (connection instanceof HttpsURLConnection) ((HttpsURLConnection) connection).setSSLSocketFactory(tlsFactory());
-                                connection.setConnectTimeout(18000);
-                                connection.setReadTimeout(30000);
+                                connection.setConnectTimeout(8000);
+                                connection.setReadTimeout(12000);
                                 connection.setRequestProperty("User-Agent", "PhotoFrame/1.5 (Android)");
                                 connection.setRequestProperty("Accept", "application/json");
                                 reader = new BufferedReader(new InputStreamReader(connection.getInputStream(), "UTF-8"));
@@ -1563,6 +1565,8 @@ public class MainActivity extends Activity {
                                     }
                                     station.addGenre(displayGenre);
                                 }
+                            } catch (Throwable requestError) {
+                                // Ошибка одной категории не должна прерывать загрузку остальных.
                             } finally {
                                 if (reader != null) try { reader.close(); } catch (Throwable ignored) { }
                                 if (connection != null) connection.disconnect();
@@ -1591,8 +1595,11 @@ public class MainActivity extends Activity {
                     radioStatus("Загружено " + initialList.size() + " уникальных станций. Проверяю доступность…", false);
                 }});
                 List<RadioStation> valid = new ArrayList<RadioStation>();
+                // Не сканируем весь каталог из тысяч потоков при каждом запуске.
+                // Первые 80 проверяем фоном; остальные проверяются естественно при воспроизведении.
+                final int validationLimit = Math.min(initialList.size(), 80);
                 int checked = 0;
-                for (int i = 0; i < initialList.size(); i++) {
+                for (int i = 0; i < validationLimit; i++) {
                     if (Thread.currentThread().isInterrupted()) return;
                     RadioStation station = initialList.get(i);
                     if (isRadioStationReachable(station.url)) valid.add(station);
@@ -1606,10 +1613,34 @@ public class MainActivity extends Activity {
                 final List<RadioStation> result = valid;
                 ui.post(new Runnable() { public void run() {
                     showRadioStations(result);
-                    radioStatus("Проверка завершена: " + result.size() + " доступных уникальных станций из " + initialList.size() + ".", false);
+                    radioStatus("Проверено " + validationLimit + " из " + initialList.size() + " станций; доступны " + result.size() + ". Остальные проверяются при воспроизведении.", false);
                 }});
             }
         });
+    }
+
+    // Короткая проверка заголовков потока. Полный каталог не сканируем:
+    // недоступные станции дополнительно исключаются автоматическим failover при запуске.
+    private boolean isRadioStationReachable(String streamUrl) {
+        HttpURLConnection connection = null;
+        try {
+            connection = (HttpURLConnection) new URL(streamUrl).openConnection();
+            if (connection instanceof HttpsURLConnection) {
+                ((HttpsURLConnection) connection).setSSLSocketFactory(tlsFactory());
+            }
+            connection.setConnectTimeout(1500);
+            connection.setReadTimeout(1500);
+            connection.setInstanceFollowRedirects(true);
+            connection.setRequestMethod("GET");
+            connection.setRequestProperty("User-Agent", "PhotoFrame/1.5 (Android)");
+            connection.setRequestProperty("Range", "bytes=0-0");
+            int code = connection.getResponseCode();
+            return code >= 200 && code < 400;
+        } catch (Throwable ignored) {
+            return false;
+        } finally {
+            if (connection != null) connection.disconnect();
+        }
     }
 
     private void sortRadioStations(List<RadioStation> stations) {
