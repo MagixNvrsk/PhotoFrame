@@ -152,6 +152,8 @@ public class MainActivity extends Activity {
     private Button radioFavoriteB;
     private Button radioValidateB;
     private boolean radioValidationRunning = false;
+    private boolean radioLoadRunning = false;
+    private boolean radioAutoRefreshAttempted = false;
     private static final int REQUEST_RADIO_IMPORT = 4104;
     private final List<RadioStation> radioVisibleStations = new ArrayList<RadioStation>();
     private CheckBox radioEnabledC;
@@ -277,7 +279,7 @@ public class MainActivity extends Activity {
         if (supportsModernHttps()) {
             linksFromPrefs();
             if (links.size() > 0) renderLinks();
-            loadRadioStations();
+            ensureRadioPlaylistLoadedOnce();
         } else {
             links.clear(); linkPhotos.clear();
             put("alarm_source", "music"); put("radio_enabled", false);
@@ -1025,6 +1027,9 @@ public class MainActivity extends Activity {
         Button radioImportB = mkBtn("Импорт плейлиста");
         panelBox.addView(radioImportB, vp());
         radioImportB.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { importRadioPlaylist(); } });
+        Button radioRefreshB = mkBtn("Обновить список станций из Radio Browser");
+        panelBox.addView(radioRefreshB, vp());
+        radioRefreshB.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { refreshRadioStationsManually(); } });
         radioValidateB = mkBtn("Проверить доступность всех станций");
         panelBox.addView(radioValidateB, vp());
         radioValidateB.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { validateCurrentRadioPlaylist(); } });
@@ -1530,8 +1535,23 @@ public class MainActivity extends Activity {
         {"Народная", "narod", "народная"}
     };
 
+    private void ensureRadioPlaylistLoadedOnce() {
+        if (radioAutoRefreshAttempted || !radioStations.isEmpty() || radioLoadRunning) return;
+        radioAutoRefreshAttempted = true;
+        loadRadioStations();
+    }
+
+    private void refreshRadioStationsManually() {
+        if (radioLoadRunning || radioValidationRunning) {
+            radioStatus("Дождитесь завершения текущей загрузки или проверки.", false);
+            return;
+        }
+        loadRadioStations();
+    }
+
     private void loadRadioStations() {
-        if (!supportsModernHttps()) return;
+        if (!supportsModernHttps() || radioLoadRunning) return;
+        radioLoadRunning = true;
         if (radioStatusT != null) radioStatus("Загружаю категории Radio Browser…", false);
         radioPool.execute(new Runnable() {
             public void run() {
@@ -1594,9 +1614,10 @@ public class MainActivity extends Activity {
                     ui.post(new Runnable() { public void run() {
                         radioStatus("Не удалось полностью загрузить категории Radio Browser. Проверьте интернет.", true);
                     }});
-                    if (unique.isEmpty()) return;
+                    if (unique.isEmpty()) { radioLoadRunning = false; return; }
                 }
                 if (unique.isEmpty()) {
+                    radioLoadRunning = false;
                     radioStatus("Radio Browser не вернул станции по заданным категориям.", true);
                     return;
                 }
@@ -1625,6 +1646,7 @@ public class MainActivity extends Activity {
                 sortRadioStations(valid);
                 final List<RadioStation> result = valid;
                 ui.post(new Runnable() { public void run() {
+                    radioLoadRunning = false;
                     showRadioStations(result);
                     radioStatus("Проверка завершена: доступны " + result.size() + " из " + validationLimit + " станций.", false);
                 }});
