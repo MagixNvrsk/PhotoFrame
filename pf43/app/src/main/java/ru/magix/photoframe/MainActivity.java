@@ -225,14 +225,7 @@ public class MainActivity extends Activity {
             getWindow().addFlags(WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON | WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED | WindowManager.LayoutParams.FLAG_DISMISS_KEYGUARD);
         }
 
-        android.view.Display d = getWindowManager().getDefaultDisplay();
-        screenW = d.getWidth();
-        screenH = d.getHeight();
-        try {
-            android.util.DisplayMetrics dm = new android.util.DisplayMetrics();
-            d.getClass().getMethod("getRealMetrics", android.util.DisplayMetrics.class).invoke(d, dm);
-            if (dm.widthPixels > 0) { screenW = dm.widthPixels; screenH = dm.heightPixels; }
-        } catch (Throwable t) { }
+        refreshScreenDimensions();
 
         buildUi();
         alarmLaunchPending = getIntent() != null && getIntent().getBooleanExtra("alarm_start_show", false);
@@ -284,6 +277,95 @@ public class MainActivity extends Activity {
         } else if (supportsModernHttps() && prefB("radio_enabled", false) && pref("radio_station_url", "").length() > 0) {
             radioRequested = true; startRadio(pref("radio_station_url", ""));
         }
+    }
+
+    /**
+     * Обновляет физические размеры экрана. Activity обрабатывает поворот сама
+     * (configChanges), поэтому onCreate повторно не вызывается.
+     */
+    private void refreshScreenDimensions() {
+        android.view.Display display = getWindowManager().getDefaultDisplay();
+        int width = display.getWidth();
+        int height = display.getHeight();
+        try {
+            android.util.DisplayMetrics metrics = new android.util.DisplayMetrics();
+            display.getClass().getMethod("getRealMetrics", android.util.DisplayMetrics.class)
+                    .invoke(display, metrics);
+            if (metrics.widthPixels > 0 && metrics.heightPixels > 0) {
+                width = metrics.widthPixels;
+                height = metrics.heightPixels;
+            }
+        } catch (Throwable ignored) { }
+        screenW = Math.max(1, width);
+        screenH = Math.max(1, height);
+    }
+
+    @Override
+    public void onConfigurationChanged(android.content.res.Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        refreshScreenDimensions();
+
+        if (root == null) return;
+
+        // Пересчитываем размеры элементов, которые задавались при создании UI.
+        if (playbackBar != null) {
+            ViewGroup.LayoutParams raw = playbackBar.getLayoutParams();
+            if (raw instanceof FrameLayout.LayoutParams) {
+                FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) raw;
+                lp.width = Math.max(dp(180), Math.min(screenW - dp(120), dp(520)));
+                playbackBar.setLayoutParams(lp);
+            }
+        }
+        if (panel != null) {
+            ViewGroup.LayoutParams raw = panel.getLayoutParams();
+            if (raw instanceof FrameLayout.LayoutParams) {
+                FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) raw;
+                lp.width = Math.min(screenW, dp(560));
+                panel.setLayoutParams(lp);
+            }
+        }
+
+        root.requestLayout();
+        imageHost.requestLayout();
+        root.invalidate();
+
+        // Берём Bitmap текущего фото до сброса фоновых слоёв. После поворота
+        // старые слои могли сохранить геометрию/анимацию предыдущей ориентации.
+        final Bitmap current = currentDisplayedBitmap();
+        if (current == null || current.isRecycled()) return;
+
+        if (fillAnimator != null) {
+            Animator previous = fillAnimator;
+            fillAnimator = null;
+            previous.cancel();
+        }
+        clearFillLayer(fillImage);
+        clearFillLayer(fillImageNext);
+        fillImage.setAlpha(0f);
+        fillImageNext.setAlpha(0f);
+        fillImage.setVisibility(View.INVISIBLE);
+        fillImageNext.setVisibility(View.INVISIBLE);
+        fillFront = true;
+
+        // Ждём новый layout: FillEffectView должен получить размеры уже
+        // в новой ориентации до запуска перерисовки и перехода.
+        root.post(new Runnable() {
+            public void run() {
+                if (isFinishing() || current.isRecycled()) return;
+                updateFillBackground(current);
+                root.invalidate();
+            }
+        });
+    }
+
+    private Bitmap currentDisplayedBitmap() {
+        if (cur == null) return null;
+        android.graphics.drawable.Drawable drawable = cur.getDrawable();
+        if (drawable instanceof android.graphics.drawable.BitmapDrawable) {
+            Bitmap bitmap = ((android.graphics.drawable.BitmapDrawable) drawable).getBitmap();
+            if (bitmap != null && !bitmap.isRecycled()) return bitmap;
+        }
+        return null;
     }
 
     @Override
