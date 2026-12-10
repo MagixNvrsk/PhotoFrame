@@ -1755,16 +1755,16 @@ public class MainActivity extends Activity {
         try {
             InputStream in = getContentResolver().openInputStream(uri);
             if (in == null) throw new java.io.IOException("Файл недоступен");
-            StringBuilder body = new StringBuilder();
+            ByteArrayOutputStream bytes = new ByteArrayOutputStream();
             try {
                 byte[] buffer = new byte[8192];
                 int n;
                 while ((n = in.read(buffer)) != -1) {
-                    if (body.length() + n > 8 * 1024 * 1024) throw new java.io.IOException("Файл плейлиста слишком большой");
-                    body.append(new String(buffer, 0, n, "UTF-8"));
+                    if (bytes.size() + n > 8 * 1024 * 1024) throw new java.io.IOException("Файл плейлиста слишком большой");
+                    bytes.write(buffer, 0, n);
                 }
             } finally { in.close(); }
-            JSONObject root = new JSONObject(body.toString());
+            JSONObject root = new JSONObject(new String(bytes.toByteArray(), "UTF-8"));
             JSONArray array = root.optJSONArray("stations");
             if (array == null) throw new java.io.IOException("В файле нет списка станций");
             Map<String, RadioStation> unique = new java.util.LinkedHashMap<String, RadioStation>();
