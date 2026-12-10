@@ -1843,15 +1843,10 @@ public class MainActivity extends Activity {
         oldLayer.setVisibility(View.VISIBLE);
         android.util.Log.i("PF_FILL_DIAG", "LAYER_ASSIGNED new=" + viewDiag(newLayer)
                 + " old=" + viewDiag(oldLayer) + " fillFront=" + fillFront);
-        if (android.os.Build.VERSION.SDK_INT < 19) {
-            newLayer.setAlpha(1f);
-            clearFillLayer(oldLayer);
-            oldLayer.setAlpha(0f);
-            oldLayer.setVisibility(View.INVISIBLE);
-            fillFront = !fillFront;
-            android.util.Log.i("PF_FILL_DIAG", "LEGACY_DIRECT_COMPOSITION new=" + viewDiag(newLayer));
-            return;
-        }
+        // Alpha-анимация View доступна уже с Android 3.0 (API 11).
+        // Ранее на Android <4.4 этот переход принудительно отключался,
+        // из-за чего фон появлялся рывком. imageHost и его содержимое на
+        // старых версиях уже используют программную композицию.
         ObjectAnimator fadeIn = ObjectAnimator.ofFloat(newLayer, "alpha", 0f, 1f);
         ObjectAnimator fadeOut = ObjectAnimator.ofFloat(oldLayer, "alpha", oldLayer.getAlpha(), 0f);
         android.animation.AnimatorSet set = new android.animation.AnimatorSet();
