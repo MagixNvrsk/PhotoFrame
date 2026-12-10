@@ -24,3 +24,8 @@ android {
         abortOnError false
     }
 }
+
+dependencies {
+    // Pure-Java MP3 decoder; PCM is sent to Android AudioTrack by PhotoFrame.
+    implementation 'com.googlecode.soundlibs:jlayer:1.0.1.4'
+}
