@@ -20,7 +20,12 @@ import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.Color;
+import android.graphics.Rect;
+import android.graphics.RectF;
+import android.graphics.ColorFilter;
+import android.graphics.PixelFormat;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.Drawable;
 import android.graphics.Matrix;
 import android.graphics.Typeface;
 import android.media.ExifInterface;
@@ -112,7 +117,8 @@ public class MainActivity extends Activity {
     private static final String[] MONTHS = {"января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября", "октября", "ноября", "декабря"};
 
     private FrameLayout root, imageHost;
-    private ImageView imgA, imgB, cur, fillImage, fillImageNext;
+    private ImageView imgA, imgB, cur;
+    private FillEffectView fillImage, fillImageNext;
     private Spinner fillS;
     private CheckBox zoomC, verticalC;
     private Bitmap bitmapA, bitmapB, fillBitmap, fillBitmapNext;
@@ -250,7 +256,7 @@ public class MainActivity extends Activity {
         darkC.setChecked(prefB("fx_dark", false));
         if (zoomC != null) zoomC.setChecked(prefB("fx_zoom", false));
         if (verticalC != null) verticalC.setChecked(prefB("fx_vertical", false));
-        if (fillS != null) fillS.setSelection(Math.max(0, Math.min(2, prefI("fill_mode", 0))), false);
+        if (fillS != null) fillS.setSelection(fillSelectionForMode(prefI("fill_mode", 0)), false);
         if (prefI("fill_mode", 0) != 0 && !pref("scale", "cover").equals("contain")) put("scale", "contain");
         scheduleC.setChecked(prefB("schedule_enabled", false));
         protectC.setChecked(prefB("pin_enabled", false));
@@ -488,7 +494,7 @@ public class MainActivity extends Activity {
         if (verticalC != null) put("fx_vertical", verticalC.isChecked());
         int fp = 0;
         try { if (fillS != null) fp = fillS.getSelectedItemPosition(); } catch (Throwable ignored) { }
-        put("fill_mode", fp);
+        put("fill_mode", fillModeForSelection(fp));
         if (scheduleC != null) put("schedule_enabled", scheduleC.isChecked());
         if (autoStartC != null) put("autostart_enabled", autoStartC.isChecked());
         if (protectC != null) put("pin_enabled", protectC.isChecked());
@@ -528,15 +534,13 @@ public class MainActivity extends Activity {
         // Рисуем всю группу фона и фото единым программным проходом.
         boolean legacySoftwareComposition = android.os.Build.VERSION.SDK_INT < 18;
         if (legacySoftwareComposition) imageHost.setLayerType(View.LAYER_TYPE_SOFTWARE, null);
-        fillImage = new ImageView(this);
+        fillImage = new FillEffectView(this);
         if (legacySoftwareComposition) fillImage.setLayerType(View.LAYER_TYPE_SOFTWARE, null);
-        fillImage.setScaleType(ImageView.ScaleType.CENTER_CROP);
         fillImage.setAlpha(0f);
         fillImage.setLayoutParams(new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         imageHost.addView(fillImage);
-        fillImageNext = new ImageView(this);
+        fillImageNext = new FillEffectView(this);
         if (legacySoftwareComposition) fillImageNext.setLayerType(View.LAYER_TYPE_SOFTWARE, null);
-        fillImageNext.setScaleType(ImageView.ScaleType.CENTER_CROP);
         fillImageNext.setAlpha(0f);
         fillImageNext.setLayoutParams(new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         imageHost.addView(fillImageNext);
@@ -842,10 +846,10 @@ public class MainActivity extends Activity {
         panelBox.addView(scaleS, vp());
         panelBox.addView(mkLabel("Заполнение полей при вписывании фото:"), vp());
         fillS = new Spinner(this);
-        ArrayAdapter<String> fillAdapter = new DarkSpinnerAdapter(new String[]{"Выключено", "Ambient — цветовая подсветка", "Размытое увеличенное фото"});
+        ArrayAdapter<String> fillAdapter = new DarkSpinnerAdapter(fillModeLabels());
         fillAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
         fillS.setAdapter(fillAdapter);
-        fillS.setSelection(Math.max(0, Math.min(2, prefI("fill_mode", 0))), false);
+        fillS.setSelection(fillSelectionForMode(prefI("fill_mode", 0)), false);
         fillS.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
             public void onItemSelected(AdapterView<?> av, View v, int pos, long id) {
                 // Ambient/Blur предназначены для заполнения полей вокруг вписанного фото.
@@ -855,12 +859,14 @@ public class MainActivity extends Activity {
                     scaleS.setSelection(1, false);
                     put("scale", "contain");
                     applyScale();
-                    if (cur != null && cur.getDrawable() instanceof android.graphics.drawable.BitmapDrawable) {
-                        Bitmap current = ((android.graphics.drawable.BitmapDrawable) cur.getDrawable()).getBitmap();
-                        if (current != null && !current.isRecycled()) updateFillBackground(current);
-                    }
                 }
+                // Сначала сохраняем новый режим: updateFillBackground читает его из prefs.
+                // Перерисовываем также при выключении эффекта и когда FIT_CENTER уже выбран.
                 savePrefs();
+                if (cur != null && cur.getDrawable() instanceof android.graphics.drawable.BitmapDrawable) {
+                    Bitmap current = ((android.graphics.drawable.BitmapDrawable) cur.getDrawable()).getBitmap();
+                    if (current != null && !current.isRecycled()) updateFillBackground(current);
+                }
             }
             public void onNothingSelected(AdapterView<?> av) { }
         });
@@ -1669,12 +1675,73 @@ public class MainActivity extends Activity {
         return lp;
     }
 
-    // Ambient строится из уменьшенной копии фото: цветовые области сохраняются,
-    // а сильное увеличение низкого разрешения даёт мягкое свечение по всему экрану.
+
+    // Режимы хранения настроек. Значение 2 оставлено как legacy ID старого Blur,
+    // чтобы корректно мигрировать настройки пользователей после обновления.
+    private static final int FILL_OFF = 0;
+    private static final int FILL_AMBILIGHT = 1;
+    private static final int FILL_LEGACY_BLUR = 2;
+    private static final int FILL_AMBIENT = 3;
+    private static final int FILL_SOFT_BLUR = 4;
+    private static final int FILL_FULL_BLUR = 5;
+
+    private boolean supportsAmbiLight() {
+        return android.os.Build.VERSION.SDK_INT >= 21;
+    }
+
+    private String[] fillModeLabels() {
+        if (supportsAmbiLight()) {
+            return new String[]{"Выключено", "AmbiLight — цветовая подсветка", "Ambient — растянутое фото",
+                    "Soft Blur — мягкое размытие", "Full Blur — сильное размытие"};
+        }
+        return new String[]{"Выключено", "Ambient — растянутое фото",
+                "Soft Blur — мягкое размытие", "Full Blur — сильное размытие"};
+    }
+
+    private int fillModeForSelection(int position) {
+        if (supportsAmbiLight()) {
+            if (position == 1) return FILL_AMBILIGHT;
+            if (position == 2) return FILL_AMBIENT;
+            if (position == 3) return FILL_SOFT_BLUR;
+            if (position == 4) return FILL_FULL_BLUR;
+            return FILL_OFF;
+        }
+        if (position == 1) return FILL_AMBIENT;
+        if (position == 2) return FILL_SOFT_BLUR;
+        if (position == 3) return FILL_FULL_BLUR;
+        return FILL_OFF;
+    }
+
+    private int normalizeFillMode(int mode) {
+        // Старый режим 2 был размытым увеличенным фото: переносим его в Soft Blur.
+        if (mode == FILL_LEGACY_BLUR) mode = FILL_SOFT_BLUR;
+        if (!supportsAmbiLight() && mode == FILL_AMBILIGHT) mode = FILL_AMBIENT;
+        if (mode != FILL_OFF && mode != FILL_AMBILIGHT && mode != FILL_AMBIENT
+                && mode != FILL_SOFT_BLUR && mode != FILL_FULL_BLUR) return FILL_OFF;
+        return mode;
+    }
+
+    private int fillSelectionForMode(int mode) {
+        mode = normalizeFillMode(mode);
+        if (supportsAmbiLight()) {
+            if (mode == FILL_AMBILIGHT) return 1;
+            if (mode == FILL_AMBIENT) return 2;
+            if (mode == FILL_SOFT_BLUR) return 3;
+            if (mode == FILL_FULL_BLUR) return 4;
+            return 0;
+        }
+        if (mode == FILL_AMBIENT) return 1;
+        if (mode == FILL_SOFT_BLUR) return 2;
+        if (mode == FILL_FULL_BLUR) return 3;
+        return 0;
+    }
+
+    // Современный AmbiLight сохраняет прежний алгоритм; новые режимы рисуют
+    // фон непосредственно из исходного Bitmap без уменьшенной копии фотографии.
     // Два независимых слоя позволяют менять фон кроссфейдом, не затрагивая фото.
     private void updateFillBackground(Bitmap source) {
         String scaleValue = pref("scale", "cover");
-        int mode = prefI("fill_mode", 0);
+        int mode = normalizeFillMode(prefI("fill_mode", 0));
         boolean enabled = mode != 0 && scaleValue.equals("contain");
         Runtime runtime = Runtime.getRuntime();
         int memoryClass = -1;
@@ -1711,30 +1778,21 @@ public class MainActivity extends Activity {
         int outW = 0;
         int outH = 0;
         try {
-            // Ambilight: рисуем только свет, выходящий ИЗ КРАЁВ фотографии.
-            // Само фото не размывается и не дублируется на фоне.
-            // Сохраняем реальные пропорции экрана: квадратный холст приводил
-            // к обрезанию фона и чёрным полосам на вытянутых дисплеях.
-            float downScale = Math.min(1f, 480f / Math.max(screenW, screenH));
-            outW = Math.max(160, Math.round(screenW * downScale));
-            outH = Math.max(160, Math.round(screenH * downScale));
-            android.util.Log.i("PF_FILL_DIAG", "PREPARE mode=" + mode + " output=" + outW + "x" + outH);
-            if (mode == 1) {
+            if (mode == FILL_AMBILIGHT) {
+                // AmbiLight: прежний алгоритм без изменений, только для API 21+.
+                float downScale = Math.min(1f, 480f / Math.max(screenW, screenH));
+                outW = Math.max(160, Math.round(screenW * downScale));
+                outH = Math.max(160, Math.round(screenH * downScale));
+                android.util.Log.i("PF_FILL_DIAG", "PREPARE AmbiLight output=" + outW + "x" + outH);
                 prepared = createAmbilightBitmap(source, outW, outH);
             } else {
-                // Blur: уменьшаем исходное изображение втрое сильнее,
-                // затем растягиваем его на весь экран. Более низкое разрешение
-                // даёт заметно более широкое и мягкое размытие.
-                int w = Math.max(8, Math.min(96, source.getWidth()) / 3);
-                int h = Math.max(8, Math.min(96, source.getHeight()) / 3);
-                Bitmap tiny = Bitmap.createScaledBitmap(source, w, h, true);
-                prepared = Bitmap.createScaledBitmap(tiny, outW, outH, true);
-                if (tiny != source && tiny != prepared && !tiny.isRecycled()) tiny.recycle();
+                // Новые режимы рисуют тот же исходный Bitmap прямо на Canvas.
+                // Ни уменьшенная копия фото, ни полноэкранный Bitmap не создаются.
+                // Программная View сама выполняет отрисовку в onDraw(Canvas).
+
             }
         } catch (Throwable t) {
             if (prepared != null && !prepared.isRecycled()) prepared.recycle();
-            // На слабых Android 4 не оставляем фото с непрозрачными чёрными полями
-            // после неудачи генерации фона: очищаем слои и возвращаем обычный FIT_CENTER.
             if (fillImage != null) { clearFillLayer(fillImage); fillImage.setAlpha(0f); }
             if (fillImageNext != null) { clearFillLayer(fillImageNext); fillImageNext.setAlpha(0f); }
             if (imgA != null) imgA.setBackgroundColor(Color.BLACK);
@@ -1744,11 +1802,16 @@ public class MainActivity extends Activity {
             return;
         }
 
-        android.util.Log.i("PF_FILL_DIAG", "BITMAP_READY size=" + prepared.getWidth() + "x" + prepared.getHeight()
-                + " bytes=" + prepared.getByteCount() + " config=" + prepared.getConfig());
+        if (prepared != null) {
+            android.util.Log.i("PF_FILL_DIAG", "AMBI_LIGHT_BITMAP_READY size=" + prepared.getWidth() + "x" + prepared.getHeight()
+                    + " bytes=" + prepared.getByteCount() + " config=" + prepared.getConfig());
+        } else {
+            android.util.Log.i("PF_FILL_DIAG", "DIRECT_CANVAS_DRAW mode=" + mode
+                    + " source=" + source.getWidth() + "x" + source.getHeight());
+        }
         if (fillAnimator != null) { Animator previous = fillAnimator; fillAnimator = null; previous.cancel(); }
-        final ImageView oldLayer = fillFront ? fillImage : fillImageNext;
-        final ImageView newLayer = fillFront ? fillImageNext : fillImage;
+        final FillEffectView oldLayer = fillFront ? fillImage : fillImageNext;
+        final FillEffectView newLayer = fillFront ? fillImageNext : fillImage;
         if (fillFront) {
             if (fillBitmapNext != null && !fillBitmapNext.isRecycled()) fillBitmapNext.recycle();
             fillBitmapNext = prepared;
@@ -1756,7 +1819,8 @@ public class MainActivity extends Activity {
             if (fillBitmap != null && !fillBitmap.isRecycled()) fillBitmap.recycle();
             fillBitmap = prepared;
         }
-        newLayer.setImageBitmap(prepared);
+        if (prepared != null) newLayer.setBitmap(prepared);
+        else newLayer.setEffect(source, mode);
         newLayer.setBackgroundColor(Color.BLACK);
         newLayer.setAlpha(0f);
         newLayer.setVisibility(View.VISIBLE);
@@ -1787,12 +1851,105 @@ public class MainActivity extends Activity {
         set.start();
     }
 
-    private String viewDiag(ImageView view) {
-        if (view == null) return "null";
-        return "visibility=" + view.getVisibility() + ",alpha=" + view.getAlpha()
-                + ",size=" + view.getWidth() + "x" + view.getHeight()
-                + ",layerType=" + view.getLayerType()
-                + ",bitmap=" + (view.getDrawable() != null);
+
+    /**
+     * Самостоятельная программная отрисовка фонового слоя.
+     * На Android 4 не используем ImageView/Drawable для новых эффектов:
+     * координаты, масштабирование и проходы полностью контролируются onDraw().
+     * Исходный Bitmap только читается и разделяется с основным слоем фото.
+     */
+    private final class FillEffectView extends View {
+        private Bitmap source;
+        private int mode = FILL_OFF;
+        private final Paint imagePaint = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.DITHER_FLAG);
+        private final Paint overlayPaint = new Paint();
+        private final RectF destination = new RectF();
+
+        FillEffectView(Context context) {
+            super(context);
+            imagePaint.setFilterBitmap(true);
+            imagePaint.setDither(true);
+            setWillNotDraw(false);
+        }
+
+        void setBitmap(Bitmap bitmap) {
+            source = bitmap;
+            mode = FILL_OFF;
+            invalidate();
+        }
+
+        void setEffect(Bitmap bitmap, int fillMode) {
+            source = bitmap;
+            mode = fillMode;
+            invalidate();
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            super.onDraw(canvas);
+            Bitmap bitmap = source;
+            if (bitmap == null || bitmap.isRecycled()) return;
+            int width = getWidth();
+            int height = getHeight();
+            if (width <= 0 || height <= 0) return;
+
+            if (mode == FILL_OFF) {
+                destination.set(0f, 0f, width, height);
+                imagePaint.setAlpha(255);
+                canvas.drawBitmap(bitmap, null, destination, imagePaint);
+                return;
+            }
+
+            float scale = Math.max((float) width / bitmap.getWidth(),
+                    (float) height / bitmap.getHeight());
+            float spread = mode == FILL_FULL_BLUR ? 1.075f
+                    : (mode == FILL_SOFT_BLUR ? 1.035f : 1f);
+            float drawW = bitmap.getWidth() * scale * spread;
+            float drawH = bitmap.getHeight() * scale * spread;
+            float left = (width - drawW) * 0.5f;
+            float top = (height - drawH) * 0.5f;
+
+            int save = canvas.save();
+            canvas.clipRect(0, 0, width, height);
+            if (mode == FILL_AMBIENT) {
+                drawPass(canvas, bitmap, left, top, drawW, drawH, 255);
+                drawOverlay(canvas, width, height, 85);
+            } else if (mode == FILL_SOFT_BLUR) {
+                float d = Math.max(2f, Math.min(width, height) * 0.0045f);
+                drawPass(canvas, bitmap, left, top, drawW, drawH, 72);
+                drawPass(canvas, bitmap, left - d, top, drawW, drawH, 42);
+                drawPass(canvas, bitmap, left + d, top, drawW, drawH, 42);
+                drawPass(canvas, bitmap, left, top - d, drawW, drawH, 42);
+                drawPass(canvas, bitmap, left, top + d, drawW, drawH, 42);
+                drawOverlay(canvas, width, height, 68);
+            } else if (mode == FILL_FULL_BLUR) {
+                float d = Math.max(4f, Math.min(width, height) * 0.009f);
+                drawPass(canvas, bitmap, left, top, drawW, drawH, 58);
+                drawPass(canvas, bitmap, left - d, top, drawW, drawH, 34);
+                drawPass(canvas, bitmap, left + d, top, drawW, drawH, 34);
+                drawPass(canvas, bitmap, left, top - d, drawW, drawH, 34);
+                drawPass(canvas, bitmap, left, top + d, drawW, drawH, 34);
+                drawPass(canvas, bitmap, left - d, top - d, drawW, drawH, 24);
+                drawPass(canvas, bitmap, left + d, top - d, drawW, drawH, 24);
+                drawPass(canvas, bitmap, left - d, top + d, drawW, drawH, 24);
+                drawPass(canvas, bitmap, left + d, top + d, drawW, drawH, 24);
+                drawOverlay(canvas, width, height, 85);
+            }
+            canvas.restoreToCount(save);
+        }
+
+        private void drawPass(Canvas canvas, Bitmap bitmap, float left, float top,
+                float width, float height, int alpha) {
+            destination.set(left, top, left + width, top + height);
+            imagePaint.setAlpha(alpha);
+            canvas.drawBitmap(bitmap, null, destination, imagePaint);
+        }
+
+        private void drawOverlay(Canvas canvas, int width, int height, int alpha) {
+            overlayPaint.setColor(Color.BLACK);
+            overlayPaint.setAlpha(alpha);
+            canvas.drawRect(0, 0, width, height, overlayPaint);
+        }
     }
 
     /**
@@ -1915,9 +2072,17 @@ public class MainActivity extends Activity {
         }
     }
 
-    private void clearFillLayer(ImageView layer) {
+    private String viewDiag(View view) {
+        if (view == null) return "null";
+        return "visibility=" + view.getVisibility() + ",alpha=" + view.getAlpha()
+                + ",size=" + view.getWidth() + "x" + view.getHeight()
+                + ",layerType=" + view.getLayerType();
+    }
+
+    private void clearFillLayer(FillEffectView layer) {
         if (layer == null) return;
-        layer.setImageDrawable(null);
+        layer.setBitmap(null);
+        layer.setEffect(null, FILL_OFF);
         if (layer == fillImage && fillBitmap != null) {
             if (!fillBitmap.isRecycled()) fillBitmap.recycle();
             fillBitmap = null;
@@ -3484,7 +3649,10 @@ public class MainActivity extends Activity {
         if (outgoing != null) { outgoing.clearAnimation(); outgoing.animate().cancel(); }
 
         releaseLayer(incoming);
-        incoming.setBackgroundColor(Color.BLACK);
+        // Не закрываем фоновый эффект чёрным прямоугольником ImageView.
+        // updateFillBackground() уже выставил прозрачный фон при FIT_CENTER + fill mode.
+        boolean fillBehindPhoto = prefI("fill_mode", 0) != 0 && "contain".equals(pref("scale", "cover"));
+        incoming.setBackgroundColor(fillBehindPhoto ? Color.TRANSPARENT : Color.BLACK);
         incoming.setScaleX(1f);
         incoming.setScaleY(1f);
         incoming.setTranslationX(0f);
