@@ -539,7 +539,7 @@ public class MainActivity extends Activity {
         // На Android 4 аппаратная композиция полупрозрачных ImageView
         // на некоторых GPU (включая старые Vivante) может не показывать фон.
         // Рисуем всю группу фона и фото единым программным проходом.
-        boolean legacySoftwareComposition = android.os.Build.VERSION.SDK_INT < 18;
+        boolean legacySoftwareComposition = android.os.Build.VERSION.SDK_INT < 19;
         if (legacySoftwareComposition) imageHost.setLayerType(View.LAYER_TYPE_SOFTWARE, null);
         fillImage = new FillEffectView(this);
         if (legacySoftwareComposition) fillImage.setLayerType(View.LAYER_TYPE_SOFTWARE, null);
@@ -1887,7 +1887,6 @@ public class MainActivity extends Activity {
         private Bitmap source;
         private int mode = FILL_OFF;
         private final Paint imagePaint = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.DITHER_FLAG);
-        private final Paint overlayPaint = new Paint();
         private final RectF destination = new RectF();
 
         FillEffectView(Context context) {
@@ -1936,16 +1935,19 @@ public class MainActivity extends Activity {
             int save = canvas.save();
             canvas.clipRect(0, 0, width, height);
             if (mode == FILL_AMBIENT) {
+                // Фоновая фотография полностью непрозрачная: никаких чёрных
+                // затемняющих слоёв поверх неё, иначе поля выглядят почти чёрными.
                 drawPass(canvas, bitmap, left, top, drawW, drawH, 255);
-                drawOverlay(canvas, width, height, 45);
             } else if (mode == FILL_SOFT_BLUR) {
+                // Мягкое размытие имитируется несколькими слегка смещёнными
+                // копиями. Основной непрозрачный проход гарантирует отсутствие
+                // просвечивания чёрной подложки на старых GPU.
                 float d = Math.max(2f, Math.min(width, height) * 0.0045f);
                 drawPass(canvas, bitmap, left, top, drawW, drawH, 255);
                 drawPass(canvas, bitmap, left - d, top, drawW, drawH, 42);
                 drawPass(canvas, bitmap, left + d, top, drawW, drawH, 42);
                 drawPass(canvas, bitmap, left, top - d, drawW, drawH, 42);
                 drawPass(canvas, bitmap, left, top + d, drawW, drawH, 42);
-                drawOverlay(canvas, width, height, 24);
             }
             canvas.restoreToCount(save);
         }
@@ -1957,11 +1959,6 @@ public class MainActivity extends Activity {
             canvas.drawBitmap(bitmap, null, destination, imagePaint);
         }
 
-        private void drawOverlay(Canvas canvas, int width, int height, int alpha) {
-            overlayPaint.setColor(Color.BLACK);
-            overlayPaint.setAlpha(alpha);
-            canvas.drawRect(0, 0, width, height, overlayPaint);
-        }
     }
 
     /**
