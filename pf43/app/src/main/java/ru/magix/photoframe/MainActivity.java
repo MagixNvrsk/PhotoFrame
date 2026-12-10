@@ -4026,6 +4026,7 @@ public class MainActivity extends Activity {
     }
 
     private void renderLinks() {
+        if (linksT == null) return;
         if (links.size() == 0) {
             linksT.setText("Ссылок нет. Фото с Диска подгружаются автоматически.");
         } else {
