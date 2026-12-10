@@ -647,7 +647,7 @@ public class MainActivity extends Activity {
         iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
         iv.setBackgroundColor(Color.BLACK);
         iv.setAlpha(1f);
-        iv.setLayerType(android.os.Build.VERSION.SDK_INT < 18
+        iv.setLayerType(android.os.Build.VERSION.SDK_INT < 19
                 ? View.LAYER_TYPE_SOFTWARE : View.LAYER_TYPE_HARDWARE, null);
         iv.setLayoutParams(new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
