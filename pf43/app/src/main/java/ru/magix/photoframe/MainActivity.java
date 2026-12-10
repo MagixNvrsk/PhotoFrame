@@ -1471,122 +1471,154 @@ public class MainActivity extends Activity {
         final String uuid;
         final String name;
         final String url;
-        final String genre;
-        RadioStation(String uuid, String name, String url, String genre) {
+        final List<String> genres = new ArrayList<String>();
+        RadioStation(String uuid, String name, String url) {
             this.uuid = uuid == null ? "" : uuid;
             this.name = name == null || name.length() == 0 ? "Радиостанция" : name;
             this.url = url;
-            this.genre = genre == null || genre.length() == 0 ? "Без жанра" : genre;
         }
+        void addGenre(String genre) {
+            if (genre != null && genre.length() > 0 && !genres.contains(genre)) genres.add(genre);
+        }
+        boolean hasGenre(String genre) { return genres.contains(genre); }
+        String sortGenre() { return genres.isEmpty() ? "Без жанра" : genres.get(0); }
     }
+
+    private static final String[][] RADIO_CATEGORY_TAGS = {
+        {"Новости", "news", "новости"},
+        {"Разговорные", "talk", "информационные", "разговорные"},
+        {"Поп", "pop", "поп"},
+        {"Рок", "rock", "рок"},
+        {"Танцевальная", "dance", "танцевальная"},
+        {"Электронная", "electronic", "электронная"},
+        {"Джаз", "jazz", "джаз"},
+        {"Классическая", "classical", "классическая"},
+        {"Релакс", "chillout", "релакс"},
+        {"Хип-хоп / рэп", "hip hop", "рэп", "хип-хоп"},
+        {"Шансон", "шансон"},
+        {"80-е", "80s", "80-е"},
+        {"90-е", "90s", "90-е"},
+        {"70-е", "70s"},
+        {"60-е", "60s"},
+        {"Ретро", "retro", "ретро"},
+        {"Детские", "kids", "детские", "детское", "детская"},
+        {"Спорт", "sport", "спорт"},
+        {"Религия", "religion", "религия"},
+        {"Фолк", "folk", "фолк"},
+        {"Этно", "ethno", "этно"},
+        {"Игры", "game", "игры"},
+        {"Авто", "auto", "авто"},
+        {"Армия", "military", "армия"},
+        {"Юмор", "юмор", "humor"},
+        {"Романтика", "romance", "романтика"},
+        {"Любовь", "love"},
+        {"Бард / авторская песня", "бард", "авторская песня"},
+        {"Народная", "narod", "народная"}
+    };
 
     private void loadRadioStations() {
         if (!supportsModernHttps()) return;
-        if (radioStatusT != null) radioStatus("Загружаю плейлист Radio Browser…", false);
+        if (radioStatusT != null) radioStatus("Загружаю категории Radio Browser…", false);
         radioPool.execute(new Runnable() {
             public void run() {
-                final List<RadioStation> loaded = new ArrayList<RadioStation>();
-                HttpURLConnection connection = null;
-                BufferedReader reader = null;
+                final Map<String, RadioStation> unique = new java.util.LinkedHashMap<String, RadioStation>();
+                int requests = 0;
                 try {
-                    URL api = new URL("https://de1.api.radio-browser.info/json/stations/search?countrycode=RU&hidebroken=true&order=clickcount&limit=100000");
-                    connection = (HttpURLConnection) api.openConnection();
-                    if (connection instanceof HttpsURLConnection) ((HttpsURLConnection) connection).setSSLSocketFactory(tlsFactory());
-                    connection.setConnectTimeout(18000);
-                    connection.setReadTimeout(45000);
-                    connection.setRequestProperty("User-Agent", "PhotoFrame/1.5 (Android)");
-                    connection.setRequestProperty("Accept", "application/json");
-                    InputStream in = connection.getInputStream();
-                    reader = new BufferedReader(new InputStreamReader(in, "UTF-8"));
-                    StringBuilder body = new StringBuilder();
-                    char[] buf = new char[16384];
-                    int n;
-                    while ((n = reader.read(buf)) != -1) body.append(buf, 0, n);
-                    JSONArray array = new JSONArray(body.toString());
-                    for (int i = 0; i < array.length(); i++) {
-                        JSONObject item = array.optJSONObject(i);
-                        if (item == null) continue;
-                        String stream = item.optString("url_resolved", "");
-                        if (stream.length() == 0) stream = item.optString("url", "");
-                        if (!stream.startsWith("http://") && !stream.startsWith("https://")) continue;
-                        String tags = item.optString("tags", "");
-                        String genre = firstRadioGenre(tags);
-                        loaded.add(new RadioStation(item.optString("stationuuid", ""),
-                                item.optString("name", "Радиостанция"), stream, genre));
+                    for (int categoryIndex = 0; categoryIndex < RADIO_CATEGORY_TAGS.length; categoryIndex++) {
+                        String[] category = RADIO_CATEGORY_TAGS[categoryIndex];
+                        String displayGenre = category[0];
+                        for (int tagIndex = 1; tagIndex < category.length; tagIndex++) {
+                            if (Thread.currentThread().isInterrupted()) return;
+                            String tag = category[tagIndex];
+                            String endpoint = "https://de1.api.radio-browser.info/json/stations/search?countrycode=RU&hidebroken=true&order=clickcount&limit=500&tagList="
+                                    + URLEncoder.encode(tag, "UTF-8");
+                            HttpURLConnection connection = null;
+                            BufferedReader reader = null;
+                            try {
+                                URL api = new URL(endpoint);
+                                connection = (HttpURLConnection) api.openConnection();
+                                if (connection instanceof HttpsURLConnection) ((HttpsURLConnection) connection).setSSLSocketFactory(tlsFactory());
+                                connection.setConnectTimeout(18000);
+                                connection.setReadTimeout(30000);
+                                connection.setRequestProperty("User-Agent", "PhotoFrame/1.5 (Android)");
+                                connection.setRequestProperty("Accept", "application/json");
+                                reader = new BufferedReader(new InputStreamReader(connection.getInputStream(), "UTF-8"));
+                                StringBuilder body = new StringBuilder();
+                                char[] buf = new char[8192];
+                                int n;
+                                while ((n = reader.read(buf)) != -1) body.append(buf, 0, n);
+                                JSONArray array = new JSONArray(body.toString());
+                                for (int i = 0; i < array.length(); i++) {
+                                    JSONObject item = array.optJSONObject(i);
+                                    if (item == null) continue;
+                                    String stream = item.optString("url_resolved", "");
+                                    if (stream.length() == 0) stream = item.optString("url", "");
+                                    if (!stream.startsWith("http://") && !stream.startsWith("https://")) continue;
+                                    String uuid = item.optString("stationuuid", "");
+                                    String key = uuid.length() > 0 ? "id:" + uuid : "url:" + stream.trim().toLowerCase(java.util.Locale.US);
+                                    RadioStation station = unique.get(key);
+                                    if (station == null) {
+                                        station = new RadioStation(uuid, item.optString("name", "Радиостанция"), stream);
+                                        unique.put(key, station);
+                                    }
+                                    station.addGenre(displayGenre);
+                                }
+                            } finally {
+                                if (reader != null) try { reader.close(); } catch (Throwable ignored) { }
+                                if (connection != null) connection.disconnect();
+                            }
+                            requests++;
+                            if (requests % 10 == 0) {
+                                final int completed = requests;
+                                radioStatus("Загружено запросов категорий: " + completed + " · уникальных станций: " + unique.size(), false);
+                            }
+                        }
                     }
                 } catch (final Throwable error) {
                     ui.post(new Runnable() { public void run() {
-                        radioStatus("Не удалось загрузить плейлист Radio Browser. Проверьте интернет.", true);
+                        radioStatus("Не удалось полностью загрузить категории Radio Browser. Проверьте интернет.", true);
                     }});
-                    return;
-                } finally {
-                    if (reader != null) try { reader.close(); } catch (Throwable ignored) { }
-                    if (connection != null) connection.disconnect();
+                    if (unique.isEmpty()) return;
                 }
-                if (loaded.isEmpty()) {
-                    radioStatus("Radio Browser вернул пустой список станций.", true);
+                if (unique.isEmpty()) {
+                    radioStatus("Radio Browser не вернул станции по заданным категориям.", true);
                     return;
                 }
-                final List<RadioStation> initialList = new ArrayList<RadioStation>(loaded);
+                final List<RadioStation> initialList = new ArrayList<RadioStation>(unique.values());
+                sortRadioStations(initialList);
                 ui.post(new Runnable() { public void run() {
                     showRadioStations(initialList);
-                    radioStatus("Загружено " + initialList.size() + " станций. Проверяю доступность в фоне…", false);
+                    radioStatus("Загружено " + initialList.size() + " уникальных станций. Проверяю доступность…", false);
                 }});
                 List<RadioStation> valid = new ArrayList<RadioStation>();
                 int checked = 0;
-                for (int i = 0; i < loaded.size(); i++) {
+                for (int i = 0; i < initialList.size(); i++) {
                     if (Thread.currentThread().isInterrupted()) return;
-                    RadioStation station = loaded.get(i);
+                    RadioStation station = initialList.get(i);
                     if (isRadioStationReachable(station.url)) valid.add(station);
                     checked++;
                     if (checked % 50 == 0) {
-                        final int done = checked, total = loaded.size(), good = valid.size();
+                        final int done = checked, total = initialList.size(), good = valid.size();
                         radioStatus("Проверка станций: " + done + " из " + total + " · доступно " + good, false);
                     }
                 }
-                Collections.sort(valid, new java.util.Comparator<RadioStation>() {
-                    public int compare(RadioStation a, RadioStation b) {
-                        int g = a.genre.compareToIgnoreCase(b.genre);
-                        return g != 0 ? g : a.name.compareToIgnoreCase(b.name);
-                    }
-                });
+                sortRadioStations(valid);
                 final List<RadioStation> result = valid;
                 ui.post(new Runnable() { public void run() {
                     showRadioStations(result);
-                    radioStatus("Проверка завершена: " + result.size() + " доступных станций из " + loaded.size() + ".", false);
+                    radioStatus("Проверка завершена: " + result.size() + " доступных уникальных станций из " + initialList.size() + ".", false);
                 }});
             }
         });
     }
 
-    private String firstRadioGenre(String tags) {
-        if (tags == null || tags.trim().length() == 0) return "Без жанра";
-        String[] parts = tags.split(",");
-        for (int i = 0; i < parts.length; i++) {
-            String tag = parts[i].trim().toLowerCase(java.util.Locale.US);
-            if (tag.length() > 0) return tag;
-        }
-        return "Без жанра";
-    }
-
-    private boolean isRadioStationReachable(String streamUrl) {
-        HttpURLConnection c = null;
-        try {
-            c = (HttpURLConnection) new URL(streamUrl).openConnection();
-            if (c instanceof HttpsURLConnection) ((HttpsURLConnection) c).setSSLSocketFactory(tlsFactory());
-            c.setConnectTimeout(2500);
-            c.setReadTimeout(2500);
-            c.setInstanceFollowRedirects(true);
-            c.setRequestMethod("GET");
-            c.setRequestProperty("User-Agent", "PhotoFrame/1.5 (Android)");
-            c.setRequestProperty("Range", "bytes=0-0");
-            int code = c.getResponseCode();
-            return code >= 200 && code < 400;
-        } catch (Throwable ignored) {
-            return false;
-        } finally {
-            if (c != null) c.disconnect();
-        }
+    private void sortRadioStations(List<RadioStation> stations) {
+        Collections.sort(stations, new java.util.Comparator<RadioStation>() {
+            public int compare(RadioStation a, RadioStation b) {
+                int g = a.sortGenre().compareToIgnoreCase(b.sortGenre());
+                return g != 0 ? g : a.name.compareToIgnoreCase(b.name);
+            }
+        });
     }
 
     private java.util.Set<String> radioFavoriteIds() {
@@ -1630,7 +1662,7 @@ public class MainActivity extends Activity {
             RadioStation station = radioStations.get(i);
             if (genrePosition == 1) {
                 if (isRadioFavorite(station)) radioVisibleStations.add(station);
-            } else if (genrePosition == 0 || station.genre.equals(selectedGenre)) {
+            } else if (genrePosition == 0 || station.hasGenre(selectedGenre)) {
                 radioVisibleStations.add(station);
             }
         }
@@ -1662,7 +1694,7 @@ public class MainActivity extends Activity {
         radioStations.addAll(stations);
         if (radioStationS == null || radioGenreS == null) return;
         java.util.Set<String> genreSet = new java.util.TreeSet<String>(String.CASE_INSENSITIVE_ORDER);
-        for (int i = 0; i < stations.size(); i++) genreSet.add(stations.get(i).genre);
+        for (int i = 0; i < stations.size(); i++) genreSet.addAll(stations.get(i).genres);
         List<String> genres = new ArrayList<String>();
         genres.add("Все жанры");
         genres.add("★ Избранное");
