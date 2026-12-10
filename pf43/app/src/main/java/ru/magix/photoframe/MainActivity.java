@@ -138,8 +138,10 @@ public class MainActivity extends Activity {
     private Spinner alarmSourceS;
     private final List<File> musicTracks = new ArrayList<File>();
     private final Map<String, String> musicTrackNames = new java.util.HashMap<String, String>();
+    // SAF content URIs are kept separately: java.io.File normalizes the // in content://.
+    private final Map<String, String> musicTrackSources = new java.util.HashMap<String, String>();
     private final java.util.Set<String> failedMusicTracks = new java.util.HashSet<String>();
-    private MediaPlayer musicPlayer;
+    private Mp3PlaybackEngine musicPlayer;
     private int musicCurrentIndex = -1;
     private boolean muted = false;
     private String musicBrowsePath;
@@ -981,7 +983,7 @@ public class MainActivity extends Activity {
         Button musicStopB = mkBtn("Остановить локальную музыку"); panelBox.addView(musicStopB, vp());
         musicStopB.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { stopMusic(); musicStatus("Воспроизведение остановлено.", false); }});
         musicStatusT = mkStatus(); panelBox.addView(musicStatusT, vp());
-        panelBox.addView(mkText("Поддерживаются форматы, которые умеет декодировать MediaPlayer на этом устройстве.", 11f, 0xff9eafc2, false), vp());
+        panelBox.addView(mkText("Поддерживаются только MP3. Воспроизведение встроено в приложение.", 11f, 0xff9eafc2, false), vp());
 
         if (supportsModernHttps()) {
         panelBox.addView(mkSection("ОНЛАЙН-РАДИО  /  INTERNET RADIO"), vp());
@@ -1439,12 +1441,57 @@ public class MainActivity extends Activity {
     private boolean isRadioPlaying(){try{return radioPlayer!=null&&radioPlayer.isPlaying();}catch(Throwable t){return false;}}
     private boolean isMusicPlaying(){try{return musicPlayer!=null&&musicPlayer.isPlaying();}catch(Throwable t){return false;}}
     private void updatePlaybackBar(){if(playbackBar==null)return;boolean radio=isRadioPlaying(),music=isMusicPlaying(),audioActive=radio||music;boolean controlsVisible=!panelOpen&&!muted&&audioActive;playbackBar.setBackgroundColor(Color.TRANSPARENT);playbackBar.setVisibility(controlsVisible?View.VISIBLE:View.GONE);if(controlsVisible){playbackInfoT.setText(radio?pref("radio_station_name","Радио"):(musicCurrentIndex>=0&&musicCurrentIndex<musicTracks.size()?musicTrackName(musicTracks.get(musicCurrentIndex)):"Аудио"));playbackBar.bringToFront();}if(radioIcon!=null){radioIcon.setPlaying(!muted);boolean speakerVisible=!panelOpen&&audioActive;radioIcon.setVisibility(speakerVisible?View.VISIBLE:View.GONE);if(speakerVisible)radioIcon.bringToFront();}}
-    private void toggleMute(){muted=!muted;put("audio_muted",muted);float v=muted?0f:1f;try{if(radioPlayer!=null)radioPlayer.setVolume(v,v);}catch(Throwable ignored){}try{if(musicPlayer!=null)musicPlayer.setVolume(v,v);}catch(Throwable ignored){}if(radioIcon!=null)radioIcon.setPlaying(!muted);updatePlaybackBar();}
+    private void toggleMute(){muted=!muted;put("audio_muted",muted);float v=muted?0f:1f;try{if(radioPlayer!=null)radioPlayer.setVolume(v,v);}catch(Throwable ignored){}try{if(musicPlayer!=null)musicPlayer.setVolume(v);}catch(Throwable ignored){}if(radioIcon!=null)radioIcon.setPlaying(!muted);updatePlaybackBar();}
     private void stepPlayback(int delta){if(isRadioPlaying()){if(radioStations.isEmpty())return;radioCurrentIndex=(radioCurrentIndex+delta+radioStations.size())%radioStations.size();radioFailoverTried=0;RadioStation st=radioStations.get(radioCurrentIndex);put("radio_station_url",st.url);put("radio_station_name",st.name);if(radioStationS!=null){boolean ready=radioSpinnerReady;radioSpinnerReady=false;radioStationS.setSelection(radioCurrentIndex,false);radioSpinnerReady=ready;}startRadio(st.url);}else if(isMusicPlaying()||musicPlayer!=null){if(musicTracks.isEmpty())return;playMusicAt((musicCurrentIndex+delta+musicTracks.size())%musicTracks.size());}}
-    private void stopMusic(){MediaPlayer old=musicPlayer;musicPlayer=null;if(old!=null){try{old.setOnPreparedListener(null);old.setOnCompletionListener(null);old.setOnErrorListener(null);}catch(Throwable ignored){}try{old.stop();}catch(Throwable ignored){}try{old.release();}catch(Throwable ignored){}}updatePlaybackBar();}
-    private void scanMusicFolder(final boolean start){final String path=musicFolderE==null?pref("music_folder",""):musicFolderE.getText().toString().trim();if(path.length()==0){musicStatus("Сначала выберите папку с музыкой.",true);return;}if(path.startsWith("content://")){scanSafMusicFolder(Uri.parse(path),start);return;}put("music_folder",path);musicStatus("Ищу аудиофайлы…",false);ioPool.execute(new Runnable(){public void run(){final List<File> found=new ArrayList<File>();collectMusic(resolveDir(path),found,0);Collections.sort(found,new java.util.Comparator<File>(){public int compare(File x,File y){return x.getName().compareToIgnoreCase(y.getName());}});ui.post(new Runnable(){public void run(){musicTracks.clear();musicTracks.addAll(found);musicTrackNames.clear();failedMusicTracks.clear();musicCurrentIndex=-1;if(found.isEmpty()){stopMusic();musicStatus("В папке не найдено аудиофайлов.",true);}else{musicStatus("Найдено файлов: "+found.size(),false);if(start){radioRequested=false;put("radio_enabled",false);stopRadio();playMusicAt(0);}}}});}});}
-    private void collectMusic(File dir,List<File> out,int depth){if(dir==null||depth>12||out.size()>=2000)return;File[] fs=dir.listFiles();if(fs==null)return;for(File f:fs){if(out.size()>=2000)return;if(f.isDirectory())collectMusic(f,out,depth+1);else{String n=f.getName().toLowerCase(java.util.Locale.US);if(n.endsWith(".mp3")||n.endsWith(".m4a")||n.endsWith(".aac")||n.endsWith(".ogg")||n.endsWith(".wav")||n.endsWith(".flac")||n.endsWith(".3gp")||n.endsWith(".mid"))out.add(f);}}}
-    private void playMusicAt(final int index){if(index<0||index>=musicTracks.size())return;failedMusicTracks.remove(musicTracks.get(index).getPath());stopRadio();radioRequested=false;put("radio_enabled",false);stopMusic();musicCurrentIndex=index;final MediaPlayer player=new MediaPlayer();musicPlayer=player;try{player.setAudioStreamType(AudioManager.STREAM_MUSIC);String trackPath=musicTracks.get(index).getPath();if(trackPath.startsWith("content://"))player.setDataSource(MainActivity.this,Uri.parse(trackPath));else player.setDataSource(trackPath);player.setOnPreparedListener(new MediaPlayer.OnPreparedListener(){public void onPrepared(MediaPlayer mp){if(musicPlayer!=player||isFinishing()){try{player.release();}catch(Throwable ignored){}return;}try{player.setVolume(muted?0f:1f,muted?0f:1f);player.start();musicStatus("Играет: "+musicTrackName(musicTracks.get(index)),false);updatePlaybackBar();}catch(Throwable e){stopMusic();musicStatus("Не удалось запустить файл.",true);}}});player.setOnCompletionListener(new MediaPlayer.OnCompletionListener(){public void onCompletion(MediaPlayer mp){if(musicPlayer==player&&!musicTracks.isEmpty()){int next=nextPlayableMusicIndex();if(next>=0)playMusicAt(next);else{stopMusic();musicStatus("Все аудиофайлы в папке уже пропущены из-за ошибок.",true);}}}});player.setOnErrorListener(new MediaPlayer.OnErrorListener(){public boolean onError(MediaPlayer mp,int what,int extra){if(musicPlayer==player){musicStatus("Ошибка файла: "+musicTrackName(musicTracks.get(index)),true);failedMusicTracks.add(musicTracks.get(index).getPath());int next=nextPlayableMusicIndex();if(next>=0)playMusicAt(next);else{stopMusic();musicStatus("Не удалось воспроизвести файлы в выбранной папке.",true);}}return true;}});player.prepareAsync();updatePlaybackBar();}catch(Throwable e){stopMusic();musicStatus("Не удалось открыть аудиофайл.",true);}}
+    private void stopMusic(){Mp3PlaybackEngine old=musicPlayer;musicPlayer=null;if(old!=null){try{old.stop();}catch(Throwable ignored){}}updatePlaybackBar();}
+    private void scanMusicFolder(final boolean start){final String path=musicFolderE==null?pref("music_folder",""):musicFolderE.getText().toString().trim();if(path.length()==0){musicStatus("Сначала выберите папку с музыкой.",true);return;}if(path.startsWith("content://")){scanSafMusicFolder(Uri.parse(path),start);return;}put("music_folder",path);musicStatus("Ищу аудиофайлы…",false);ioPool.execute(new Runnable(){public void run(){final List<File> found=new ArrayList<File>();collectMusic(resolveDir(path),found,0);Collections.sort(found,new java.util.Comparator<File>(){public int compare(File x,File y){return x.getName().compareToIgnoreCase(y.getName());}});ui.post(new Runnable(){public void run(){musicTracks.clear();musicTracks.addAll(found);musicTrackNames.clear();musicTrackSources.clear();failedMusicTracks.clear();musicCurrentIndex=-1;if(found.isEmpty()){stopMusic();musicStatus("В папке не найдено аудиофайлов.",true);}else{musicStatus("Найдено файлов: "+found.size(),false);if(start){radioRequested=false;put("radio_enabled",false);stopRadio();playMusicAt(0);}}}});}});}
+    private void collectMusic(File dir,List<File> out,int depth){if(dir==null||depth>12||out.size()>=2000||!dir.canRead())return;File[] fs=dir.listFiles();if(fs==null)return;for(File f:fs){if(out.size()>=2000)return;if(f.isDirectory()){collectMusic(f,out,depth+1);}else if(f.isFile()&&f.canRead()&&f.getName().toLowerCase(java.util.Locale.US).endsWith(".mp3")){out.add(f);}}}
+    private void playMusicAt(final int index){
+        if(index<0||index>=musicTracks.size())return;
+        final File track=musicTracks.get(index);
+        final String source=musicTrackSources.containsKey(track.getPath())?musicTrackSources.get(track.getPath()):track.getPath();
+        failedMusicTracks.remove(track.getPath());
+        stopRadio();radioRequested=false;put("radio_enabled",false);stopMusic();
+        musicCurrentIndex=index;
+        final Mp3PlaybackEngine player=new Mp3PlaybackEngine();
+        musicPlayer=player;
+        player.start(this,source,muted?0f:1f,new Mp3PlaybackEngine.Listener(){
+            public void onStarted(){
+                ui.post(new Runnable(){public void run(){
+                    if(musicPlayer!=player||isFinishing())return;
+                    musicStatus("Играет: "+musicTrackName(track),false);
+                    updatePlaybackBar();
+                }});
+            }
+            public void onCompleted(){
+                ui.post(new Runnable(){public void run(){
+                    if(musicPlayer!=player||musicTracks.isEmpty())return;
+                    musicPlayer=null;
+                    int next=nextPlayableMusicIndex();
+                    if(next>=0)playMusicAt(next);
+                    else{musicCurrentIndex=-1;musicStatus("Все MP3 в папке уже воспроизведены.",false);updatePlaybackBar();}
+                }});
+            }
+            public void onError(final Throwable error){
+                ui.post(new Runnable(){public void run(){
+                    if(musicPlayer!=player)return;
+                    failMusicTrack(player,index,error==null?"неизвестная ошибка":error.getClass().getSimpleName()+": "+error.getMessage());
+                }});
+            }
+        });
+        updatePlaybackBar();
+    }
+    private void failMusicTrack(Mp3PlaybackEngine player,int index,String reason){
+        if(musicPlayer!=player||index<0||index>=musicTracks.size())return;
+        File track=musicTracks.get(index);
+        failedMusicTracks.add(track.getPath());
+        musicPlayer=null;
+        try{player.stop();}catch(Throwable ignored){}
+        updatePlaybackBar();
+        int next=nextPlayableMusicIndex();
+        if(next>=0){musicStatus("Не удалось декодировать "+musicTrackName(track)+" ("+reason+"). Пропускаю файл…",true);playMusicAt(next);}
+        else{musicCurrentIndex=-1;musicStatus("Не удалось декодировать MP3 из выбранной папки. Файл: "+musicTrackName(track)+" ("+reason+").",true);updatePlaybackBar();}
+    }
     private void musicStatus(final String m,final boolean err){runOnUiThread(new Runnable(){public void run(){if(musicStatusT!=null){musicStatusT.setText(m);musicStatusT.setTextColor(err?0xffff8a80:0xff9eafc2);}}});}
     private String musicTrackName(File track){String n=musicTrackNames.get(track.getPath());if(n!=null)return n;String p=track.getPath();int slash=p.lastIndexOf("/");return slash>=0?p.substring(slash+1):track.getName();}
     private int nextPlayableMusicIndex(){if(musicTracks.isEmpty())return -1;for(int k=1;k<=musicTracks.size();k++){int ix=(musicCurrentIndex+k)%musicTracks.size();if(!failedMusicTracks.contains(musicTracks.get(ix).getPath()))return ix;}return -1;}
@@ -1457,8 +1504,8 @@ public class MainActivity extends Activity {
         musicStatus("Ищу аудиофайлы…",false);
         ioPool.execute(new Runnable(){public void run(){
             final List<String[]> tracks=SafAudioTreeScanner.scan(MainActivity.this,tree);
-            runOnUiThread(new Runnable(){public void run(){musicTracks.clear();musicTrackNames.clear();failedMusicTracks.clear();musicCurrentIndex=-1;
-                for(String[] item:tracks){musicTracks.add(new File(item[0]));musicTrackNames.put(item[0],item[1]);}
+            runOnUiThread(new Runnable(){public void run(){musicTracks.clear();musicTrackNames.clear();musicTrackSources.clear();failedMusicTracks.clear();musicCurrentIndex=-1;
+                for(int i=0;i<tracks.size();i++){String[] item=tracks.get(i);File key=new File("saf-track-"+i+".mp3");musicTracks.add(key);musicTrackNames.put(key.getPath(),item[1]);musicTrackSources.put(key.getPath(),item[0]);}
                 if(tracks.isEmpty()){stopMusic();musicStatus("В выбранной папке не найдено аудиофайлов или нет доступа.",true);}
                 else{musicStatus("Найдено файлов: "+tracks.size(),false);if(start){radioRequested=false;put("radio_enabled",false);stopRadio();playMusicAt(0);}}
             }});
@@ -4502,14 +4549,17 @@ public class MainActivity extends Activity {
                 if (android.os.Build.VERSION.SDK_INT >= 34) {
                     permissions = new String[]{
                             "android.permission.READ_MEDIA_IMAGES",
+                            "android.permission.READ_MEDIA_AUDIO",
                             "android.permission.READ_MEDIA_VISUAL_USER_SELECTED"};
-                    if (hasPerm(permissions[0]) || hasPerm(permissions[1])) {
+                    if (hasPerm(permissions[0]) && hasPerm(permissions[1])) {
                         onDataReady();
                         return;
                     }
                 } else if (android.os.Build.VERSION.SDK_INT >= 33) {
-                    permissions = new String[]{"android.permission.READ_MEDIA_IMAGES"};
-                    if (hasPerm(permissions[0])) { onDataReady(); return; }
+                    permissions = new String[]{
+                            "android.permission.READ_MEDIA_IMAGES",
+                            "android.permission.READ_MEDIA_AUDIO"};
+                    if (hasPerm(permissions[0]) && hasPerm(permissions[1])) { onDataReady(); return; }
                 } else {
                     permissions = new String[]{"android.permission.READ_EXTERNAL_STORAGE"};
                     if (hasPerm(permissions[0])) { onDataReady(); return; }
