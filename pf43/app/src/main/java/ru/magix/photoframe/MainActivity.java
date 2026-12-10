@@ -137,6 +137,8 @@ public class MainActivity extends Activity {
     private Spinner alarmSourceS;
     private final List<File> musicTracks = new ArrayList<File>();
     private final Map<String, String> musicTrackNames = new java.util.HashMap<String, String>();
+    // SAF content URIs are kept separately: java.io.File normalizes the // in content://.
+    private final Map<String, String> musicTrackSources = new java.util.HashMap<String, String>();
     private final java.util.Set<String> failedMusicTracks = new java.util.HashSet<String>();
     private Mp3PlaybackEngine musicPlayer;
     private int musicCurrentIndex = -1;
@@ -1439,17 +1441,18 @@ public class MainActivity extends Activity {
     private void toggleMute(){muted=!muted;put("audio_muted",muted);float v=muted?0f:1f;try{if(radioPlayer!=null)radioPlayer.setVolume(v,v);}catch(Throwable ignored){}try{if(musicPlayer!=null)musicPlayer.setVolume(v);}catch(Throwable ignored){}if(radioIcon!=null)radioIcon.setPlaying(!muted);updatePlaybackBar();}
     private void stepPlayback(int delta){if(isRadioPlaying()){if(radioStations.isEmpty())return;radioCurrentIndex=(radioCurrentIndex+delta+radioStations.size())%radioStations.size();radioFailoverTried=0;RadioStation st=radioStations.get(radioCurrentIndex);put("radio_station_url",st.url);put("radio_station_name",st.name);if(radioStationS!=null){boolean ready=radioSpinnerReady;radioSpinnerReady=false;radioStationS.setSelection(radioCurrentIndex,false);radioSpinnerReady=ready;}startRadio(st.url);}else if(isMusicPlaying()||musicPlayer!=null){if(musicTracks.isEmpty())return;playMusicAt((musicCurrentIndex+delta+musicTracks.size())%musicTracks.size());}}
     private void stopMusic(){Mp3PlaybackEngine old=musicPlayer;musicPlayer=null;if(old!=null){try{old.stop();}catch(Throwable ignored){}}updatePlaybackBar();}
-    private void scanMusicFolder(final boolean start){final String path=musicFolderE==null?pref("music_folder",""):musicFolderE.getText().toString().trim();if(path.length()==0){musicStatus("Сначала выберите папку с музыкой.",true);return;}if(path.startsWith("content://")){scanSafMusicFolder(Uri.parse(path),start);return;}put("music_folder",path);musicStatus("Ищу аудиофайлы…",false);ioPool.execute(new Runnable(){public void run(){final List<File> found=new ArrayList<File>();collectMusic(resolveDir(path),found,0);Collections.sort(found,new java.util.Comparator<File>(){public int compare(File x,File y){return x.getName().compareToIgnoreCase(y.getName());}});ui.post(new Runnable(){public void run(){musicTracks.clear();musicTracks.addAll(found);musicTrackNames.clear();failedMusicTracks.clear();musicCurrentIndex=-1;if(found.isEmpty()){stopMusic();musicStatus("В папке не найдено аудиофайлов.",true);}else{musicStatus("Найдено файлов: "+found.size(),false);if(start){radioRequested=false;put("radio_enabled",false);stopRadio();playMusicAt(0);}}}});}});}
+    private void scanMusicFolder(final boolean start){final String path=musicFolderE==null?pref("music_folder",""):musicFolderE.getText().toString().trim();if(path.length()==0){musicStatus("Сначала выберите папку с музыкой.",true);return;}if(path.startsWith("content://")){scanSafMusicFolder(Uri.parse(path),start);return;}put("music_folder",path);musicStatus("Ищу аудиофайлы…",false);ioPool.execute(new Runnable(){public void run(){final List<File> found=new ArrayList<File>();collectMusic(resolveDir(path),found,0);Collections.sort(found,new java.util.Comparator<File>(){public int compare(File x,File y){return x.getName().compareToIgnoreCase(y.getName());}});ui.post(new Runnable(){public void run(){musicTracks.clear();musicTracks.addAll(found);musicTrackNames.clear();musicTrackSources.clear();failedMusicTracks.clear();musicCurrentIndex=-1;if(found.isEmpty()){stopMusic();musicStatus("В папке не найдено аудиофайлов.",true);}else{musicStatus("Найдено файлов: "+found.size(),false);if(start){radioRequested=false;put("radio_enabled",false);stopRadio();playMusicAt(0);}}}});}});}
     private void collectMusic(File dir,List<File> out,int depth){if(dir==null||depth>12||out.size()>=2000||!dir.canRead())return;File[] fs=dir.listFiles();if(fs==null)return;for(File f:fs){if(out.size()>=2000)return;if(f.isDirectory()){collectMusic(f,out,depth+1);}else if(f.isFile()&&f.canRead()&&f.getName().toLowerCase(java.util.Locale.US).endsWith(".mp3")){out.add(f);}}}
     private void playMusicAt(final int index){
         if(index<0||index>=musicTracks.size())return;
         final File track=musicTracks.get(index);
+        final String source=musicTrackSources.containsKey(track.getPath())?musicTrackSources.get(track.getPath()):track.getPath();
         failedMusicTracks.remove(track.getPath());
         stopRadio();radioRequested=false;put("radio_enabled",false);stopMusic();
         musicCurrentIndex=index;
         final Mp3PlaybackEngine player=new Mp3PlaybackEngine();
         musicPlayer=player;
-        player.start(this,track.getPath(),muted?0f:1f,new Mp3PlaybackEngine.Listener(){
+        player.start(this,source,muted?0f:1f,new Mp3PlaybackEngine.Listener(){
             public void onStarted(){
                 ui.post(new Runnable(){public void run(){
                     if(musicPlayer!=player||isFinishing())return;
@@ -1499,7 +1502,7 @@ public class MainActivity extends Activity {
         ioPool.execute(new Runnable(){public void run(){
             final List<String[]> tracks=SafAudioTreeScanner.scan(MainActivity.this,tree);
             runOnUiThread(new Runnable(){public void run(){musicTracks.clear();musicTrackNames.clear();failedMusicTracks.clear();musicCurrentIndex=-1;
-                for(String[] item:tracks){musicTracks.add(new File(item[0]));musicTrackNames.put(item[0],item[1]);}
+                for(int i=0;i<tracks.size();i++){String[] item=tracks.get(i);File key=new File("saf-track-"+i+".mp3");musicTracks.add(key);musicTrackNames.put(key.getPath(),item[1]);musicTrackSources.put(key.getPath(),item[0]);}
                 if(tracks.isEmpty()){stopMusic();musicStatus("В выбранной папке не найдено аудиофайлов или нет доступа.",true);}
                 else{musicStatus("Найдено файлов: "+tracks.size(),false);if(start){radioRequested=false;put("radio_enabled",false);stopRadio();playMusicAt(0);}}
             }});
