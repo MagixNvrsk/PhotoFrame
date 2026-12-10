@@ -250,8 +250,12 @@ public class MainActivity extends Activity {
         darkC.setChecked(prefB("fx_dark", false));
         if (zoomC != null) zoomC.setChecked(prefB("fx_zoom", false));
         if (verticalC != null) verticalC.setChecked(prefB("fx_vertical", false));
-        if (fillS != null) fillS.setSelection(fillSelectionForMode(prefI("fill_mode", 0)), false);
-        if (prefI("fill_mode", 0) != 0 && !pref("scale", "cover").equals("contain")) put("scale", "contain");
+        if (supportsAmbiLight()) {
+            if (fillS != null) fillS.setSelection(fillSelectionForMode(prefI("fill_mode", 0)), false);
+            if (prefI("fill_mode", 0) != 0 && !pref("scale", "cover").equals("contain")) put("scale", "contain");
+        } else {
+            put("fill_mode", FILL_OFF);
+        }
         scheduleC.setChecked(prefB("schedule_enabled", false));
         protectC.setChecked(prefB("pin_enabled", false));
         updateScheduleLabels();
@@ -583,7 +587,7 @@ public class MainActivity extends Activity {
         if (verticalC != null) put("fx_vertical", verticalC.isChecked());
         int fp = 0;
         try { if (fillS != null) fp = fillS.getSelectedItemPosition(); } catch (Throwable ignored) { }
-        put("fill_mode", fillModeForSelection(fp));
+        put("fill_mode", supportsAmbiLight() ? fillModeForSelection(fp) : FILL_OFF);
         if (scheduleC != null) put("schedule_enabled", scheduleC.isChecked());
         if (autoStartC != null) put("autostart_enabled", autoStartC.isChecked());
         if (protectC != null) put("pin_enabled", protectC.isChecked());
@@ -618,18 +622,14 @@ public class MainActivity extends Activity {
         // больше не меняет порядок часов, панели и затемняющей подложки.
         imageHost = new FrameLayout(this);
         imageHost.setBackgroundColor(Color.BLACK);
-        // На Android 4 аппаратная композиция полупрозрачных ImageView
-        // на некоторых GPU (включая старые Vivante) может не показывать фон.
-        // Рисуем всю группу фона и фото единым программным проходом.
-        boolean legacySoftwareComposition = android.os.Build.VERSION.SDK_INT < 19;
-        if (legacySoftwareComposition) imageHost.setLayerType(View.LAYER_TYPE_SOFTWARE, null);
+        imageHost.setLayerType(View.LAYER_TYPE_HARDWARE, null);
         fillImage = new FillEffectView(this);
-        if (legacySoftwareComposition) fillImage.setLayerType(View.LAYER_TYPE_SOFTWARE, null);
+        fillImage.setLayerType(View.LAYER_TYPE_HARDWARE, null);
         fillImage.setAlpha(0f);
         fillImage.setLayoutParams(new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         imageHost.addView(fillImage);
         fillImageNext = new FillEffectView(this);
-        if (legacySoftwareComposition) fillImageNext.setLayerType(View.LAYER_TYPE_SOFTWARE, null);
+        fillImageNext.setLayerType(View.LAYER_TYPE_HARDWARE, null);
         fillImageNext.setAlpha(0f);
         fillImageNext.setLayoutParams(new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         imageHost.addView(fillImageNext);
@@ -729,8 +729,7 @@ public class MainActivity extends Activity {
         iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
         iv.setBackgroundColor(Color.BLACK);
         iv.setAlpha(1f);
-        iv.setLayerType(android.os.Build.VERSION.SDK_INT < 19
-                ? View.LAYER_TYPE_SOFTWARE : View.LAYER_TYPE_HARDWARE, null);
+        iv.setLayerType(View.LAYER_TYPE_HARDWARE, null);
         iv.setLayoutParams(new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         imageHost.addView(iv);
@@ -933,33 +932,30 @@ public class MainActivity extends Activity {
         panelBox.addView(verticalC, vp());
         panelBox.addView(mkLabel("Масштабирование фото:"), vp());
         panelBox.addView(scaleS, vp());
-        panelBox.addView(mkLabel("Заполнение полей при вписывании фото:"), vp());
-        fillS = new Spinner(this);
-        ArrayAdapter<String> fillAdapter = new DarkSpinnerAdapter(fillModeLabels());
-        fillAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
-        fillS.setAdapter(fillAdapter);
-        fillS.setSelection(fillSelectionForMode(prefI("fill_mode", 0)), false);
-        fillS.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
-            public void onItemSelected(AdapterView<?> av, View v, int pos, long id) {
-                // Ambient/Blur предназначены для заполнения полей вокруг вписанного фото.
-                // На старых ТВ пользователи часто оставляли режим «Заполнить экран»,
-                // из-за чего фон молча отключался. При выборе эффекта включаем FIT_CENTER.
-                if (pos != 0 && scaleS != null && scaleS.getSelectedItemPosition() != 1) {
-                    scaleS.setSelection(1, false);
-                    put("scale", "contain");
-                    applyScale();
+        if (supportsAmbiLight()) {
+            panelBox.addView(mkLabel("Фон при вписывании фото:"), vp());
+            fillS = new Spinner(this);
+            ArrayAdapter<String> fillAdapter = new DarkSpinnerAdapter(fillModeLabels());
+            fillAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+            fillS.setAdapter(fillAdapter);
+            fillS.setSelection(fillSelectionForMode(prefI("fill_mode", 0)), false);
+            fillS.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+                public void onItemSelected(AdapterView<?> av, View v, int pos, long id) {
+                    if (pos != 0 && scaleS != null && scaleS.getSelectedItemPosition() != 1) {
+                        scaleS.setSelection(1, false);
+                        put("scale", "contain");
+                        applyScale();
+                    }
+                    savePrefs();
+                    Bitmap current = currentDisplayedBitmap();
+                    if (current != null) updateFillBackground(current);
                 }
-                // Сначала сохраняем новый режим: updateFillBackground читает его из prefs.
-                // Перерисовываем также при выключении эффекта и когда FIT_CENTER уже выбран.
-                savePrefs();
-                if (cur != null && cur.getDrawable() instanceof android.graphics.drawable.BitmapDrawable) {
-                    Bitmap current = ((android.graphics.drawable.BitmapDrawable) cur.getDrawable()).getBitmap();
-                    if (current != null && !current.isRecycled()) updateFillBackground(current);
-                }
-            }
-            public void onNothingSelected(AdapterView<?> av) { }
-        });
-        panelBox.addView(fillS, vp());
+                public void onNothingSelected(AdapterView<?> av) { }
+            });
+            panelBox.addView(fillS, vp());
+        } else {
+            fillS = null;
+        }
 
         panelBox.addView(mkSection("ЛОКАЛЬНАЯ МУЗЫКА  /  LOCAL MUSIC"), vp());
         musicFolderE = mkInput(); musicFolderE.setHint("Папка с аудиофайлами"); panelBox.addView(musicFolderE, vp());
@@ -1781,7 +1777,6 @@ public class MainActivity extends Activity {
     private static final int FILL_OFF = 0;
     private static final int FILL_AMBILIGHT = 1;
     private static final int FILL_LEGACY_BLUR = 2;
-    private static final int FILL_AMBIENT = 3;
     private static final int FILL_SOFT_BLUR = 4;
     private static final int FILL_LEGACY_FULL_BLUR = 5;
 
@@ -1792,22 +1787,13 @@ public class MainActivity extends Activity {
     private boolean supportsModernHttps() { return android.os.Build.VERSION.SDK_INT >= 19; }
 
     private String[] fillModeLabels() {
-        if (supportsAmbiLight()) {
-            return new String[]{"Выключено", "AmbiLight — цветовая подсветка", "Ambient — растянутое фото",
-                    "Soft Blur — мягкое размытие"};
-        }
-        return new String[]{"Выключено", "Ambient — растянутое фото",
+        return new String[]{"Выключено", "AmbiLight — цветовая подсветка",
                 "Soft Blur — мягкое размытие"};
     }
 
     private int fillModeForSelection(int position) {
-        if (supportsAmbiLight()) {
-            if (position == 1) return FILL_AMBILIGHT;
-            if (position == 2) return FILL_AMBIENT;
-            if (position == 3) return FILL_SOFT_BLUR;
-            return FILL_OFF;
-        }
-        if (position == 1) return FILL_AMBIENT;
+        if (!supportsAmbiLight()) return FILL_OFF;
+        if (position == 1) return FILL_AMBILIGHT;
         if (position == 2) return FILL_SOFT_BLUR;
         return FILL_OFF;
     }
@@ -1815,21 +1801,15 @@ public class MainActivity extends Activity {
     private int normalizeFillMode(int mode) {
         // Старый режим 2 был размытым увеличенным фото: переносим его в Soft Blur.
         if (mode == FILL_LEGACY_BLUR || mode == FILL_LEGACY_FULL_BLUR) mode = FILL_SOFT_BLUR;
-        if (!supportsAmbiLight() && mode == FILL_AMBILIGHT) mode = FILL_AMBIENT;
-        if (mode != FILL_OFF && mode != FILL_AMBILIGHT && mode != FILL_AMBIENT
-                && mode != FILL_SOFT_BLUR) return FILL_OFF;
+        if (!supportsAmbiLight()) return FILL_OFF;
+        if (mode != FILL_OFF && mode != FILL_AMBILIGHT && mode != FILL_SOFT_BLUR) return FILL_OFF;
         return mode;
     }
 
     private int fillSelectionForMode(int mode) {
         mode = normalizeFillMode(mode);
-        if (supportsAmbiLight()) {
-            if (mode == FILL_AMBILIGHT) return 1;
-            if (mode == FILL_AMBIENT) return 2;
-            if (mode == FILL_SOFT_BLUR) return 3;
-            return 0;
-        }
-        if (mode == FILL_AMBIENT) return 1;
+        if (!supportsAmbiLight()) return 0;
+        if (mode == FILL_AMBILIGHT) return 1;
         if (mode == FILL_SOFT_BLUR) return 2;
         return 0;
     }
@@ -2011,11 +1991,7 @@ public class MainActivity extends Activity {
 
             int save = canvas.save();
             canvas.clipRect(0, 0, width, height);
-            if (mode == FILL_AMBIENT) {
-                // Фоновая фотография полностью непрозрачная: никаких чёрных
-                // затемняющих слоёв поверх неё, иначе поля выглядят почти чёрными.
-                drawPass(canvas, bitmap, left, top, drawW, drawH, 255);
-            } else if (mode == FILL_SOFT_BLUR) {
+            if (mode == FILL_SOFT_BLUR) {
                 // Мягкое размытие имитируется несколькими слегка смещёнными
                 // копиями. Основной непрозрачный проход гарантирует отсутствие
                 // просвечивания чёрной подложки на старых GPU.
@@ -2025,6 +2001,7 @@ public class MainActivity extends Activity {
                 drawPass(canvas, bitmap, left + d, top, drawW, drawH, 42);
                 drawPass(canvas, bitmap, left, top - d, drawW, drawH, 42);
                 drawPass(canvas, bitmap, left, top + d, drawW, drawH, 42);
+                canvas.drawColor(Color.argb(102, 0, 0, 0));
             }
             canvas.restoreToCount(save);
         }
@@ -2214,7 +2191,7 @@ public class MainActivity extends Activity {
                     : (s.equals("contain") ? ImageView.ScaleType.FIT_CENTER : ImageView.ScaleType.CENTER_CROP);
             imgA.setScaleType(st);
             imgB.setScaleType(st);
-            boolean fillEnabled = prefI("fill_mode", 0) != 0 && s.equals("contain");
+            boolean fillEnabled = supportsAmbiLight() && normalizeFillMode(prefI("fill_mode", 0)) != FILL_OFF && s.equals("contain");
             int layerBg = fillEnabled ? Color.TRANSPARENT : Color.BLACK;
             imgA.setBackgroundColor(layerBg);
             imgB.setBackgroundColor(layerBg);
@@ -3737,7 +3714,7 @@ public class MainActivity extends Activity {
         releaseLayer(incoming);
         // Не закрываем фоновый эффект чёрным прямоугольником ImageView.
         // updateFillBackground() уже выставил прозрачный фон при FIT_CENTER + fill mode.
-        boolean fillBehindPhoto = prefI("fill_mode", 0) != 0 && "contain".equals(pref("scale", "cover"));
+        boolean fillBehindPhoto = supportsAmbiLight() && normalizeFillMode(prefI("fill_mode", 0)) != FILL_OFF && "contain".equals(pref("scale", "cover"));
         incoming.setBackgroundColor(fillBehindPhoto ? Color.TRANSPARENT : Color.BLACK);
         incoming.setScaleX(1f);
         incoming.setScaleY(1f);
