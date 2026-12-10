@@ -155,6 +155,8 @@ public class MainActivity extends Activity {
     private volatile boolean radioLoadRunning = false;
     private boolean radioAutoRefreshAttempted = false;
     private static final int REQUEST_RADIO_IMPORT = 4104;
+    private static final int REQUEST_RADIO_EXPORT = 4105;
+    private String pendingRadioExportJson;
     private final List<RadioStation> radioVisibleStations = new ArrayList<RadioStation>();
     private CheckBox radioEnabledC;
     private TextView radioStatusT;
@@ -1731,8 +1733,6 @@ public class MainActivity extends Activity {
 
     private void exportRadioPlaylist() {
         try {
-            File dir = new File(Environment.getExternalStorageDirectory(), "PhotoFrame");
-            if (!dir.exists() && !dir.mkdirs()) throw new java.io.IOException("Не удалось создать папку");
             JSONArray stations = new JSONArray();
             for (int i = 0; i < radioStations.size(); i++) {
                 RadioStation station = radioStations.get(i);
@@ -1752,11 +1752,55 @@ public class MainActivity extends Activity {
             JSONArray favorites = new JSONArray();
             for (String id : radioFavoriteIds()) favorites.put(id);
             root.put("favorites", favorites);
-            File out = new File(dir, "radio-playlist.json");
-            java.io.FileOutputStream stream = new java.io.FileOutputStream(out);
-            try { stream.write(root.toString(2).getBytes("UTF-8")); stream.flush(); }
-            finally { stream.close(); }
-            radioStatus("Экспортировано " + stations.length() + " станций: " + out.getAbsolutePath(), false);
+            pendingRadioExportJson = root.toString(2);
+
+            if (Build.VERSION.SDK_INT >= 19) {
+                Intent intent = new Intent("android.intent.action.CREATE_DOCUMENT");
+                intent.addCategory(Intent.CATEGORY_OPENABLE);
+                intent.setType("application/json");
+                intent.putExtra(Intent.EXTRA_TITLE, "radio-playlist.json");
+                startActivityForResult(intent, REQUEST_RADIO_EXPORT);
+                radioStatus("Выберите место для сохранения плейлиста.", false);
+            } else {
+                File out = new File(Environment.getExternalStorageDirectory(), "radio-playlist.json");
+                try {
+                    writeRadioExportFile(out);
+                } catch (Throwable publicStorageError) {
+                    File appDir = getExternalFilesDir(null);
+                    if (appDir == null) appDir = getFilesDir();
+                    out = new File(appDir, "radio-playlist.json");
+                    writeRadioExportFile(out);
+                }
+                radioStatus("Экспортировано " + stations.length() + " станций: " + out.getAbsolutePath(), false);
+            }
+        } catch (Throwable error) {
+            pendingRadioExportJson = null;
+            radioStatus("Ошибка экспорта плейлиста: " + error.getMessage(), true);
+        }
+    }
+
+    private void writeRadioExportFile(File out) throws Exception {
+        FileOutputStream stream = new FileOutputStream(out);
+        try {
+            stream.write(pendingRadioExportJson.getBytes("UTF-8"));
+            stream.flush();
+        } finally {
+            stream.close();
+        }
+        pendingRadioExportJson = null;
+    }
+
+    private void writeRadioExportUri(Uri uri) {
+        try {
+            if (pendingRadioExportJson == null) throw new java.io.IOException("Нет данных для экспорта");
+            java.io.OutputStream stream = getContentResolver().openOutputStream(uri);
+            if (stream == null) throw new java.io.IOException("Не удалось открыть файл для записи");
+            try {
+                stream.write(pendingRadioExportJson.getBytes("UTF-8"));
+                stream.flush();
+            } finally { stream.close(); }
+            pendingRadioExportJson = null;
+            radioStatus("Плейлист успешно экспортирован.", false);
         } catch (Throwable error) {
             radioStatus("Ошибка экспорта плейлиста: " + error.getMessage(), true);
         }
@@ -2672,6 +2716,11 @@ public class MainActivity extends Activity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQUEST_RADIO_EXPORT) {
+            if (resultCode == RESULT_OK && data != null && data.getData() != null) writeRadioExportUri(data.getData());
+            else { pendingRadioExportJson = null; radioStatus("Экспорт отменён.", false); }
+            return;
+        }
         if (requestCode == REQUEST_RADIO_IMPORT && resultCode == RESULT_OK && data != null && data.getData() != null) {
             readRadioPlaylist(data.getData());
             return;
