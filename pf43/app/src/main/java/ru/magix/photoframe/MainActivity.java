@@ -152,7 +152,7 @@ public class MainActivity extends Activity {
     private Button radioFavoriteB;
     private Button radioValidateB;
     private boolean radioValidationRunning = false;
-    private boolean radioLoadRunning = false;
+    private volatile boolean radioLoadRunning = false;
     private boolean radioAutoRefreshAttempted = false;
     private static final int REQUEST_RADIO_IMPORT = 4104;
     private final List<RadioStation> radioVisibleStations = new ArrayList<RadioStation>();
@@ -1562,7 +1562,7 @@ public class MainActivity extends Activity {
                         String[] category = RADIO_CATEGORY_TAGS[categoryIndex];
                         String displayGenre = category[0];
                         for (int tagIndex = 1; tagIndex < category.length; tagIndex++) {
-                            if (Thread.currentThread().isInterrupted()) return;
+                            if (Thread.currentThread().isInterrupted()) { radioLoadRunning = false; return; }
                             String tag = category[tagIndex];
                             String endpoint = "https://de1.api.radio-browser.info/json/stations/search?countrycode=RU&hidebroken=true&order=clickcount&limit=500&tagList="
                                     + URLEncoder.encode(tag, "UTF-8");
@@ -1634,7 +1634,7 @@ public class MainActivity extends Activity {
                 final int validationLimit = initialList.size();
                 int checked = 0;
                 for (int i = 0; i < validationLimit; i++) {
-                    if (Thread.currentThread().isInterrupted()) return;
+                    if (Thread.currentThread().isInterrupted()) { radioLoadRunning = false; return; }
                     RadioStation station = initialList.get(i);
                     if (isRadioStationReachable(station.url)) valid.add(station);
                     checked++;
