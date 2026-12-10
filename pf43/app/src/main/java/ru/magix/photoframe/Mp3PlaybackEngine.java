@@ -27,6 +27,7 @@ public final class Mp3PlaybackEngine {
     }
 
     private volatile boolean running;
+    private volatile int generation;
     private volatile float volume = 1.0f;
     private volatile AudioTrack audioTrack;
     private Thread worker;
@@ -47,15 +48,17 @@ public final class Mp3PlaybackEngine {
                                    float initialVolume, final Listener listener) {
         stop();
         volume = Math.max(0.0f, Math.min(1.0f, initialVolume));
+        final int token = ++generation;
         running = true;
         worker = new Thread(new Runnable() {
-            public void run() { decodeAndPlay(context.getApplicationContext(), source, listener); }
+            public void run() { decodeAndPlay(context.getApplicationContext(), source, listener, token); }
         }, "PhotoFrame-MP3");
         worker.start();
     }
 
     public synchronized void stop() {
         running = false;
+        generation++;
         AudioTrack track = audioTrack;
         if (track != null) {
             try { track.pause(); } catch (Throwable ignored) { }
@@ -74,7 +77,7 @@ public final class Mp3PlaybackEngine {
         return new FileInputStream(source);
     }
 
-    private void decodeAndPlay(Context context, String source, Listener listener) {
+    private void decodeAndPlay(Context context, String source, Listener listener, int token) {
         InputStream input = null;
         Bitstream bitstream = null;
         AudioTrack output = null;
@@ -88,7 +91,7 @@ public final class Mp3PlaybackEngine {
             Decoder decoder = new Decoder();
             int outputRate = -1;
             int outputChannels = -1;
-            while (running) {
+            while (running && generation == token) {
                 Header header = bitstream.readFrame();
                 if (header == null) { reachedEof = true; break; }
                 SampleBuffer samples;
@@ -121,6 +124,7 @@ public final class Mp3PlaybackEngine {
                         throw new java.io.IOException("AudioTrack не удалось инициализировать");
                     }
                     output.setStereoVolume(volume, volume);
+                    if (!running || generation != token) { try { output.release(); } catch (Throwable ignored) { } output = null; break; }
                     audioTrack = output;
                     outputRate = rate;
                     outputChannels = channels;
@@ -131,7 +135,7 @@ public final class Mp3PlaybackEngine {
                     if (listener != null) listener.onStarted();
                 }
                 int offset = 0;
-                while (running && offset < count) {
+                while (running && generation == token && offset < count) {
                     int written = output.write(pcm, offset, count - offset);
                     if (written < 0) throw new java.io.IOException("Ошибка вывода PCM: " + written);
                     if (written == 0) Thread.yield();
@@ -139,10 +143,10 @@ public final class Mp3PlaybackEngine {
                 }
             }
         } catch (Throwable error) {
-            if (running) failure = error;
+            if (running && generation == token) failure = error;
         } finally {
-            running = false;
-            audioTrack = null;
+            if (generation == token) running = false;
+            if (audioTrack == output) audioTrack = null;
             if (output != null) {
                 try { output.pause(); } catch (Throwable ignored) { }
                 try { output.flush(); } catch (Throwable ignored) { }
@@ -152,7 +156,7 @@ public final class Mp3PlaybackEngine {
             if (bitstream != null) try { bitstream.close(); } catch (Throwable ignored) { }
             else if (input != null) try { input.close(); } catch (Throwable ignored) { }
         }
-        if (listener != null) {
+        if (listener != null && generation == token) {
             if (failure != null) listener.onError(failure);
             else if (reachedEof && started) listener.onCompleted();
             else if (reachedEof) listener.onError(new java.io.IOException("В MP3 нет декодируемых кадров"));
