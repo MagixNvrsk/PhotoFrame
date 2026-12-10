@@ -1810,8 +1810,8 @@ public class MainActivity extends Activity {
                     + " source=" + source.getWidth() + "x" + source.getHeight());
         }
         if (fillAnimator != null) { Animator previous = fillAnimator; fillAnimator = null; previous.cancel(); }
-        final ImageView oldLayer = fillFront ? fillImage : fillImageNext;
-        final ImageView newLayer = fillFront ? fillImageNext : fillImage;
+        final FillEffectView oldLayer = fillFront ? fillImage : fillImageNext;
+        final FillEffectView newLayer = fillFront ? fillImageNext : fillImage;
         if (fillFront) {
             if (fillBitmapNext != null && !fillBitmapNext.isRecycled()) fillBitmapNext.recycle();
             fillBitmapNext = prepared;
