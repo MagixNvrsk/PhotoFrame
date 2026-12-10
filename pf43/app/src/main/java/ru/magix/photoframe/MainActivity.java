@@ -535,13 +535,13 @@ public class MainActivity extends Activity {
         if (legacySoftwareComposition) imageHost.setLayerType(View.LAYER_TYPE_SOFTWARE, null);
         fillImage = new ImageView(this);
         if (legacySoftwareComposition) fillImage.setLayerType(View.LAYER_TYPE_SOFTWARE, null);
-        fillImage.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        fillImage.setScaleType(ImageView.ScaleType.FIT_XY);
         fillImage.setAlpha(0f);
         fillImage.setLayoutParams(new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         imageHost.addView(fillImage);
         fillImageNext = new ImageView(this);
         if (legacySoftwareComposition) fillImageNext.setLayerType(View.LAYER_TYPE_SOFTWARE, null);
-        fillImageNext.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        fillImageNext.setScaleType(ImageView.ScaleType.FIT_XY);
         fillImageNext.setAlpha(0f);
         fillImageNext.setLayoutParams(new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         imageHost.addView(fillImageNext);
@@ -1880,16 +1880,19 @@ public class MainActivity extends Activity {
             int height = bounds.height();
             if (width <= 0 || height <= 0) return;
 
-            // ImageView.CENTER_CROP масштабирует Drawable до размера экрана.
-            // Здесь рисуем в его собственных координатах (размер исходного фото),
-            // поэтому смещения ниже автоматически масштабируются вместе с ним.
+            // Fill ImageViews используют FIT_XY: bounds Drawable равны области View.
+            // Масштабирование CENTER_CROP рассчитываем явно, не полагаясь на внутреннюю
+            // матрицу ImageView — это надёжнее для старых версий Android.
+            float scale = Math.max((float) width / source.getWidth(),
+                    (float) height / source.getHeight());
             float spread = mode == FILL_FULL_BLUR ? 1.075f : (mode == FILL_SOFT_BLUR ? 1.035f : 1f);
-            float drawW = width * spread;
-            float drawH = height * spread;
+            float drawW = source.getWidth() * scale * spread;
+            float drawH = source.getHeight() * scale * spread;
             float left = bounds.left + (width - drawW) * 0.5f;
             float top = bounds.top + (height - drawH) * 0.5f;
 
             canvas.save();
+            canvas.clipRect(bounds);
             if (mode == FILL_AMBIENT) {
                 drawPass(canvas, left, top, drawW, drawH, 255);
                 overlayPaint.setColor(0x55000000);
@@ -1898,7 +1901,7 @@ public class MainActivity extends Activity {
             } else if (mode == FILL_SOFT_BLUR) {
                 // Пять проходов с небольшим смещением дают мягкий дефокус без буфера.
                 drawPass(canvas, left, top, drawW, drawH, 72);
-                float d = Math.max(2f, Math.min(source.getWidth(), source.getHeight()) * 0.0045f);
+                float d = Math.max(2f, Math.min(width, height) * 0.0045f);
                 drawPass(canvas, left - d, top, drawW, drawH, 42);
                 drawPass(canvas, left + d, top, drawW, drawH, 42);
                 drawPass(canvas, left, top - d, drawW, drawH, 42);
@@ -1909,7 +1912,7 @@ public class MainActivity extends Activity {
             } else {
                 // Девять проходов с большим радиусом — более сильное мягкое размытие.
                 drawPass(canvas, left, top, drawW, drawH, 58);
-                float d = Math.max(4f, Math.min(source.getWidth(), source.getHeight()) * 0.009f);
+                float d = Math.max(4f, Math.min(width, height) * 0.009f);
                 drawPass(canvas, left - d, top, drawW, drawH, 34);
                 drawPass(canvas, left + d, top, drawW, drawH, 34);
                 drawPass(canvas, left, top - d, drawW, drawH, 34);
