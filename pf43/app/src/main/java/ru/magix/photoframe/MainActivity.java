@@ -2200,8 +2200,11 @@ public class MainActivity extends Activity {
             canvas.drawPath(speaker, paint);
             paint.setStyle(Paint.Style.STROKE);
             if (active) {
-                canvas.drawArc(cx - dp(10), cy - dp(9), cx + dp(12), cy + dp(9), -55, 110, false, paint);
-                canvas.drawArc(cx - dp(13), cy - dp(13), cx + dp(17), cy + dp(13), -55, 110, false, paint);
+                // Android 4.x supports drawArc(RectF, ...), but not the float-coordinate overload.
+                canvas.drawArc(new RectF(cx - dp(10), cy - dp(9), cx + dp(12), cy + dp(9)),
+                        -55, 110, false, paint);
+                canvas.drawArc(new RectF(cx - dp(13), cy - dp(13), cx + dp(17), cy + dp(13)),
+                        -55, 110, false, paint);
             } else {
                 canvas.drawLine(cx + dp(5), cy - dp(10), cx + dp(15), cy + dp(10), paint);
                 canvas.drawLine(cx + dp(15), cy - dp(10), cx + dp(5), cy + dp(10), paint);
@@ -3225,8 +3228,14 @@ public class MainActivity extends Activity {
         } else {
             try { result = new File(source).lastModified(); } catch (Throwable ignored) { }
         }
-        Long previous = photoDateCache.putIfAbsent(source, Long.valueOf(result));
-        return previous == null ? result : previous.longValue();
+        // Map.putIfAbsent is a Java 8 default method and is absent on Android 4.x.
+        // Keep the cache update compatible with the legacy Dalvik runtime.
+        synchronized (photoDateCache) {
+            Long previous = photoDateCache.get(source);
+            if (previous != null) return previous.longValue();
+            photoDateCache.put(source, Long.valueOf(result));
+            return result;
+        }
     }
 
     private void openPhotoPreview(int position) {
