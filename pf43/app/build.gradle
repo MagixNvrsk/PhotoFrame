@@ -8,10 +8,12 @@ android {
 
     defaultConfig {
         applicationId 'ru.magix.photoframe'
-        minSdkVersion 14      // Android 4.0 (API 14)
+        // Android 3.2 (Honeycomb MR2, API 13). Runtime features introduced
+        // after API 13 remain behind SDK checks or isolated API-specific classes.
+        minSdkVersion 13
         targetSdkVersion 34
-        versionCode 44
-        versionName '1.5.0-dev44'
+        versionCode 45
+        versionName '1.5.0-dev45'
     }
 
     buildTypes {
