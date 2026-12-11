@@ -261,6 +261,11 @@ public class MainActivity extends Activity {
             links.clear();
             linkPhotos.clear();
         }
+        // Удаляем устаревшие настройки радио, оставшиеся после обновления приложения.
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                .putString("alarm_source", "music")
+                .remove("radio_enabled").remove("radio_station_url")
+                .remove("radio_station_name").remove("radio_favorites").commit();
         requestStorageIfNeeded();
         scheduleDailyAlarms(this);
         if (alarmLaunchPending) scanMusicFolder(true);
