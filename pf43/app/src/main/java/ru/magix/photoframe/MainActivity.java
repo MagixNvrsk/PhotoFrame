@@ -29,7 +29,6 @@ import android.graphics.drawable.Drawable;
 import android.graphics.Matrix;
 import android.graphics.Typeface;
 import android.media.ExifInterface;
-import android.media.MediaPlayer;
 import android.media.AudioManager;
 import android.net.Uri;
 import android.content.ContentUris;
@@ -157,7 +156,6 @@ public class MainActivity extends Activity {
     private final Handler ui = new Handler();
     // Сетевые запросы/сканирование не блокируют очередь декодирования кадров.
     private final ExecutorService ioPool = Executors.newSingleThreadExecutor();
-    // Загрузка и последовательная проверка радиостанций выполняются отдельно от остальных сетевых задач.
     // Сканирование изолировано от сетевых и вспомогательных IO-задач.
     // Очередь ограничена: новое сканирование важнее устаревшего.
     private final ThreadPoolExecutor scanPool = new ThreadPoolExecutor(
@@ -219,10 +217,52 @@ public class MainActivity extends Activity {
         }
 
         refreshScreenDimensions();
-
         buildUi();
         alarmLaunchPending = getIntent() != null && getIntent().getBooleanExtra("alarm_start_show", false);
         alarmOverrideActive = getSharedPreferences(PREFS, MODE_PRIVATE).getLong("alarm_override_until", 0L) > System.currentTimeMillis();
+        if (alarmLaunchPending) {
+            alarmOverrideActive = true;
+            getWindow().addFlags(WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON | WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED | WindowManager.LayoutParams.FLAG_DISMISS_KEYGUARD);
+        }
+
+        folderE.setText(pref("folder", ""));
+        if (musicFolderE != null) musicFolderE.setText(pref("music_folder", ""));
+        muted = prefB("audio_muted", false);
+        excludeE.setText(pref("exclude_dirs", ""));
+        intervalE.setText(String.valueOf(prefI("interval", 6)));
+        cityE.setText(pref("city", ""));
+        shuffleC.setChecked(prefB("shuffle", true));
+        fadeC.setChecked(prefB("fx_fade", true));
+        slideC.setChecked(prefB("fx_slide", false));
+        kenC.setChecked(prefB("fx_ken", true));
+        darkC.setChecked(prefB("fx_dark", false));
+        if (zoomC != null) zoomC.setChecked(prefB("fx_zoom", false));
+        if (verticalC != null) verticalC.setChecked(prefB("fx_vertical", false));
+        if (supportsAmbiLight()) {
+            if (fillS != null) fillS.setSelection(fillSelectionForMode(prefI("fill_mode", 0)), false);
+            if (prefI("fill_mode", 0) != 0 && !pref("scale", "cover").equals("contain")) put("scale", "contain");
+        } else {
+            put("fill_mode", FILL_OFF);
+        }
+        scheduleC.setChecked(prefB("schedule_enabled", false));
+        protectC.setChecked(prefB("pin_enabled", false));
+        updateScheduleLabels();
+        if (prefB("pin_enabled", false)) setPanelVisible(false);
+        setScaleSelection();
+        applyScale();
+
+        startClock();
+        bootWeather();
+
+        if (supportsModernHttps()) {
+            linksFromPrefs();
+            if (links.size() > 0) renderLinks();
+        } else {
+            links.clear();
+            linkPhotos.clear();
+        }
+        requestStorageIfNeeded();
+        scheduleDailyAlarms(this);
         if (alarmLaunchPending) scanMusicFolder(true);
     }
 
