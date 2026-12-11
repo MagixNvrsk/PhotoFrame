@@ -27,6 +27,8 @@ public final class Mp3PlaybackEngine {
     }
 
     private volatile boolean running;
+    private volatile boolean paused;
+    private final Object pauseLock = new Object();
     private volatile int generation;
     private volatile float volume = 1.0f;
     private volatile AudioTrack audioTrack;
@@ -47,6 +49,7 @@ public final class Mp3PlaybackEngine {
     public synchronized void start(final Context context, final String source,
                                    float initialVolume, final Listener listener) {
         stop();
+        paused = false;
         volume = Math.max(0.0f, Math.min(1.0f, initialVolume));
         final int token = ++generation;
         running = true;
@@ -56,9 +59,39 @@ public final class Mp3PlaybackEngine {
         worker.start();
     }
 
+    public void pause() {
+        paused = true;
+        AudioTrack track = audioTrack;
+        if (track != null) {
+            try { track.pause(); } catch (Throwable ignored) { }
+        }
+    }
+
+    public void resume() {
+        paused = false;
+        AudioTrack track = audioTrack;
+        if (track != null) {
+            try { track.play(); } catch (Throwable ignored) { }
+        }
+        synchronized (pauseLock) { pauseLock.notifyAll(); }
+    }
+
+    private boolean waitWhilePaused(int token) {
+        synchronized (pauseLock) {
+            while (paused && running && generation == token) {
+                try { pauseLock.wait(); } catch (InterruptedException ignored) {
+                    Thread.currentThread().interrupt();
+                    return false;
+                }
+            }
+        }
+        return running && generation == token;
+    }
+
     public synchronized void stop() {
         running = false;
         generation++;
+        synchronized (pauseLock) { pauseLock.notifyAll(); }
         AudioTrack track = audioTrack;
         if (track != null) {
             try { track.pause(); } catch (Throwable ignored) { }
@@ -128,7 +161,7 @@ public final class Mp3PlaybackEngine {
                     audioTrack = output;
                     outputRate = rate;
                     outputChannels = channels;
-                    output.play();
+                    if (paused) output.pause(); else output.play();
                 }
                 if (!started) {
                     started = true;
@@ -136,6 +169,7 @@ public final class Mp3PlaybackEngine {
                 }
                 int offset = 0;
                 while (running && generation == token && offset < count) {
+                    if (!waitWhilePaused(token)) break;
                     int written = output.write(pcm, offset, count - offset);
                     if (written < 0) throw new java.io.IOException("Ошибка вывода PCM: " + written);
                     if (written == 0) Thread.yield();

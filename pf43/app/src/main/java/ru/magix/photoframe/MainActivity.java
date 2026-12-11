@@ -142,11 +142,12 @@ public class MainActivity extends Activity {
     private Mp3PlaybackEngine musicPlayer;
     private int musicCurrentIndex = -1;
     private boolean muted = false;
+    private boolean musicEnabled = false;
     private String musicBrowsePath;
     private ScrollView panel;
     private LinearLayout panelBox;
     private EditText folderE, intervalE, cityE, linkE, excludeE;
-    private CheckBox shuffleC, fadeC, slideC, kenC, darkC, scheduleC, protectC, autoStartC;
+    private CheckBox shuffleC, fadeC, slideC, kenC, darkC, scheduleC, protectC, autoStartC, musicEnabledC;
     private TextView scheduleStartT, scheduleEndT, alarmTimeT;
     private CheckBox alarmEnabledC;
     private SpeakerIconView speakerIcon;
@@ -228,6 +229,7 @@ public class MainActivity extends Activity {
         folderE.setText(pref("folder", ""));
         if (musicFolderE != null) musicFolderE.setText(pref("music_folder", ""));
         muted = prefB("audio_muted", false);
+        musicEnabled = prefB("music_enabled", false);
         excludeE.setText(pref("exclude_dirs", ""));
         intervalE.setText(String.valueOf(prefI("interval", 6)));
         cityE.setText(pref("city", ""));
@@ -581,6 +583,7 @@ public class MainActivity extends Activity {
         if (cityE != null) put("city", cityE.getText().toString().trim());
         if (excludeE != null) put("exclude_dirs", excludeE.getText().toString().trim());
         if (musicFolderE != null) put("music_folder", musicFolderE.getText().toString().trim());
+        if (musicEnabledC != null) put("music_enabled", musicEnabledC.isChecked());
     }
 
     private int dp(float v) { return (int) (getResources().getDisplayMetrics().density * v + 0.5f); }
@@ -944,10 +947,21 @@ public class MainActivity extends Activity {
         musicFolderE = mkInput(); musicFolderE.setHint("Папка с аудиофайлами"); panelBox.addView(musicFolderE, vp());
         Button musicBrowseB = mkBtn("Выбрать папку с музыкой…"); panelBox.addView(musicBrowseB, vp());
         musicBrowseB.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { openMusicFolderPicker(); }});
-        Button musicPlayB = mkBtn("Воспроизводить локальную музыку"); panelBox.addView(musicPlayB, vp());
-        musicPlayB.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { savePrefs(); setPanelVisible(false); scanMusicFolder(true); }});
-        Button musicStopB = mkBtn("Остановить локальную музыку"); panelBox.addView(musicStopB, vp());
-        musicStopB.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { stopMusic(); musicStatus("Воспроизведение остановлено.", false); }});
+        musicEnabledC = mkCheck("Воспроизводить музыку", prefB("music_enabled", false));
+        panelBox.addView(musicEnabledC, vp());
+        musicEnabledC.setOnCheckedChangeListener(new android.widget.CompoundButton.OnCheckedChangeListener() {
+            public void onCheckedChanged(android.widget.CompoundButton button, boolean checked) {
+                musicEnabled = checked;
+                put("music_enabled", checked);
+                if (!checked) {
+                    stopMusic();
+                    musicStatus("Воспроизведение отключено.", false);
+                } else {
+                    setPanelVisible(false);
+                    scanMusicFolder(!muted);
+                }
+            }
+        });
         musicStatusT = mkStatus(); panelBox.addView(musicStatusT, vp());
         panelBox.addView(mkText("Поддерживаются только MP3. Воспроизведение встроено в приложение.", 11f, 0xff9eafc2, false), vp());
 
@@ -1332,13 +1346,29 @@ public class MainActivity extends Activity {
     private boolean isMusicPlaying(){try{return musicPlayer!=null&&musicPlayer.isPlaying();}catch(Throwable t){return false;}}
     private void updateSpeakerIcon(){if(speakerIcon==null)return;boolean active=isMusicPlaying();speakerIcon.setPlaying(!muted);speakerIcon.setVisibility(panelOpen||!active?View.GONE:View.VISIBLE);updatePlaybackBar();}
     private void updatePlaybackBar(){if(playbackBar==null)return;boolean music=isMusicPlaying(),controlsVisible=!panelOpen&&!muted&&music;playbackBar.setBackgroundColor(Color.TRANSPARENT);playbackBar.setVisibility(controlsVisible?View.VISIBLE:View.GONE);if(controlsVisible){playbackInfoT.setText(musicCurrentIndex>=0&&musicCurrentIndex<musicTracks.size()?musicTrackName(musicTracks.get(musicCurrentIndex)):"Аудио");playbackBar.bringToFront();}if(speakerIcon!=null){speakerIcon.setPlaying(!muted);boolean speakerVisible=!panelOpen&&music;speakerIcon.setVisibility(speakerVisible?View.VISIBLE:View.GONE);if(speakerVisible)speakerIcon.bringToFront();}}
-    private void toggleMute(){muted=!muted;put("audio_muted",muted);float v=muted?0f:1f;try{if(musicPlayer!=null)musicPlayer.setVolume(v);}catch(Throwable ignored){}if(speakerIcon!=null)speakerIcon.setPlaying(!muted);updatePlaybackBar();}
+    private void toggleMute(){
+        muted=!muted;
+        put("audio_muted",muted);
+        try {
+            if (musicPlayer != null) {
+                if (muted) musicPlayer.pause();
+                else musicPlayer.resume();
+            } else if (!muted && (musicEnabled || alarmLaunchPending)) {
+                if (musicCurrentIndex >= 0 && musicCurrentIndex < musicTracks.size()) playMusicAt(musicCurrentIndex);
+                else if (!musicTracks.isEmpty()) playMusicAt(0);
+                else scanMusicFolder(true);
+            }
+        } catch(Throwable ignored) {}
+        if(speakerIcon!=null)speakerIcon.setPlaying(!muted);
+        updatePlaybackBar();
+    }
     private void stepPlayback(int delta){if(isMusicPlaying()||musicPlayer!=null){if(musicTracks.isEmpty())return;playMusicAt((musicCurrentIndex+delta+musicTracks.size())%musicTracks.size());}}
     private void stopMusic(){Mp3PlaybackEngine old=musicPlayer;musicPlayer=null;if(old!=null){try{old.stop();}catch(Throwable ignored){}}updatePlaybackBar();}
     private void scanMusicFolder(final boolean start){final String path=musicFolderE==null?pref("music_folder",""):musicFolderE.getText().toString().trim();if(path.length()==0){musicStatus("Сначала выберите папку с музыкой.",true);return;}if(path.startsWith("content://")){scanSafMusicFolder(Uri.parse(path),start);return;}put("music_folder",path);musicStatus("Ищу аудиофайлы…",false);ioPool.execute(new Runnable(){public void run(){final List<File> found=new ArrayList<File>();collectMusic(resolveDir(path),found,0);Collections.sort(found,new java.util.Comparator<File>(){public int compare(File x,File y){return x.getName().compareToIgnoreCase(y.getName());}});ui.post(new Runnable(){public void run(){musicTracks.clear();musicTracks.addAll(found);musicTrackNames.clear();musicTrackSources.clear();failedMusicTracks.clear();musicCurrentIndex=-1;if(found.isEmpty()){stopMusic();musicStatus("В папке не найдено аудиофайлов.",true);}else{musicStatus("Найдено файлов: "+found.size(),false);if(start){playMusicAt(0);}}}});}});}
     private void collectMusic(File dir,List<File> out,int depth){if(dir==null||depth>12||out.size()>=2000||!dir.canRead())return;File[] fs=dir.listFiles();if(fs==null)return;for(File f:fs){if(out.size()>=2000)return;if(f.isDirectory()){collectMusic(f,out,depth+1);}else if(f.isFile()&&f.canRead()&&f.getName().toLowerCase(java.util.Locale.US).endsWith(".mp3")){out.add(f);}}}
     private void playMusicAt(final int index){
         if(index<0||index>=musicTracks.size())return;
+        if (muted) { musicCurrentIndex = index; updatePlaybackBar(); return; }
         final File track=musicTracks.get(index);
         final String source=musicTrackSources.containsKey(track.getPath())?musicTrackSources.get(track.getPath()):track.getPath();
         failedMusicTracks.remove(track.getPath());
@@ -1389,7 +1419,7 @@ stopMusic();
     private void handleMusicTreeResult(Intent data) {
         Uri tree=data.getData();if(tree==null)return;
         try{int flags=data.getFlags()&(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION);getContentResolver().getClass().getMethod("takePersistableUriPermission",Uri.class,int.class).invoke(getContentResolver(),tree,Integer.valueOf(flags));}catch(Throwable ignored){}
-        String value=tree.toString();put("music_folder",value);if(musicFolderE!=null)musicFolderE.setText(value);scanSafMusicFolder(tree,true);
+        String value=tree.toString();put("music_folder",value);if(musicFolderE!=null)musicFolderE.setText(value);if(musicEnabled)scanSafMusicFolder(tree,!muted);else musicStatus("Папка выбрана.",false);
     }
     private void scanSafMusicFolder(final Uri tree,final boolean start) {
         musicStatus("Ищу аудиофайлы…",false);
@@ -1403,7 +1433,7 @@ stopMusic();
         }});
     }
     private void openMusicFolderPicker(){if(android.os.Build.VERSION.SDK_INT>=21){try{Intent it=new Intent("android.intent.action.OPEN_DOCUMENT_TREE");it.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION|Intent.FLAG_GRANT_PREFIX_URI_PERMISSION);startActivityForResult(it,REQUEST_MUSIC_TREE);return;}catch(Throwable ignored){}}File initial=resolveDir(pref("music_folder",Environment.getExternalStorageDirectory().getAbsolutePath()));musicBrowsePath=initial.isDirectory()?initial.getAbsolutePath():Environment.getExternalStorageDirectory().getAbsolutePath();showMusicFolderContents();}
-    private void showMusicFolderContents(){final File dir=new File(musicBrowsePath);File[] raw=dir.listFiles();final List<File> dirs=new ArrayList<File>();if(raw!=null)for(File f:raw)if(f.isDirectory()&&f.canRead())dirs.add(f);Collections.sort(dirs,new java.util.Comparator<File>(){public int compare(File x,File y){return x.getName().compareToIgnoreCase(y.getName());}});String[] names=new String[dirs.size()+1];names[0]=".. (на уровень выше)";for(int i=0;i<dirs.size();i++)names[i+1]=dirs.get(i).getName();AlertDialog.Builder b=new AlertDialog.Builder(this).setTitle(musicBrowsePath).setItems(names,new android.content.DialogInterface.OnClickListener(){public void onClick(android.content.DialogInterface d,int w){if(w==0){File p=dir.getParentFile();if(p!=null){musicBrowsePath=p.getAbsolutePath();showMusicFolderContents();}}else{musicBrowsePath=dirs.get(w-1).getAbsolutePath();showMusicFolderContents();}}});b.setPositiveButton("Выбрать эту папку",new android.content.DialogInterface.OnClickListener(){public void onClick(android.content.DialogInterface d,int w){if(musicFolderE!=null)musicFolderE.setText(musicBrowsePath);put("music_folder",musicBrowsePath);musicStatus("Папка выбрана.",false);}}).setNegativeButton("Отмена",null).show();}
+    private void showMusicFolderContents(){final File dir=new File(musicBrowsePath);File[] raw=dir.listFiles();final List<File> dirs=new ArrayList<File>();if(raw!=null)for(File f:raw)if(f.isDirectory()&&f.canRead())dirs.add(f);Collections.sort(dirs,new java.util.Comparator<File>(){public int compare(File x,File y){return x.getName().compareToIgnoreCase(y.getName());}});String[] names=new String[dirs.size()+1];names[0]=".. (на уровень выше)";for(int i=0;i<dirs.size();i++)names[i+1]=dirs.get(i).getName();AlertDialog.Builder b=new AlertDialog.Builder(this).setTitle(musicBrowsePath).setItems(names,new android.content.DialogInterface.OnClickListener(){public void onClick(android.content.DialogInterface d,int w){if(w==0){File p=dir.getParentFile();if(p!=null){musicBrowsePath=p.getAbsolutePath();showMusicFolderContents();}}else{musicBrowsePath=dirs.get(w-1).getAbsolutePath();showMusicFolderContents();}}});b.setPositiveButton("Выбрать эту папку",new android.content.DialogInterface.OnClickListener(){public void onClick(android.content.DialogInterface d,int w){if(musicFolderE!=null)musicFolderE.setText(musicBrowsePath);put("music_folder",musicBrowsePath);musicStatus("Папка выбрана.",false);if(musicEnabled)scanMusicFolder(!muted);}}).setNegativeButton("Отмена",null).show();}
 
     private class DarkSpinnerAdapter extends ArrayAdapter<String> {
         DarkSpinnerAdapter(String[] values) { super(MainActivity.this, android.R.layout.simple_spinner_item, values); }
@@ -3828,6 +3858,7 @@ stopMusic();
             folderE.setText(f);
             scanFolder(true);
         }
+        if (musicEnabled && !alarmLaunchPending) scanMusicFolder(!muted);
         if (supportsModernHttps() && links.size() > 0) fetchLinks();
     }
 
