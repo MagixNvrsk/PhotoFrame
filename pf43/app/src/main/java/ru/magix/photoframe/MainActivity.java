@@ -135,7 +135,6 @@ public class MainActivity extends Activity {
     private IconButtonView playbackPrev, playbackNext;
     private EditText musicFolderE;
     private TextView musicStatusT;
-    private Spinner alarmSourceS;
     private final List<File> musicTracks = new ArrayList<File>();
     private final Map<String, String> musicTrackNames = new java.util.HashMap<String, String>();
     // SAF content URIs are kept separately: java.io.File normalizes the // in content://.
@@ -151,27 +150,7 @@ public class MainActivity extends Activity {
     private CheckBox shuffleC, fadeC, slideC, kenC, darkC, scheduleC, protectC, autoStartC;
     private TextView scheduleStartT, scheduleEndT, alarmTimeT;
     private CheckBox alarmEnabledC;
-    private Spinner radioStationS, radioGenreS;
-    private Button radioFavoriteB;
-    private Button radioValidateB;
-    private boolean radioValidationRunning = false;
-    private volatile boolean radioLoadRunning = false;
-    private boolean radioAutoRefreshAttempted = false;
-    private static final int REQUEST_RADIO_IMPORT = 4104;
-    private static final int REQUEST_RADIO_EXPORT = 4105;
-    private String pendingRadioExportJson;
-    private final List<RadioStation> radioVisibleStations = new ArrayList<RadioStation>();
-    private CheckBox radioEnabledC;
-    private TextView radioStatusT;
-    private RadioIconView radioIcon;
-    private MediaPlayer radioPlayer;
-    private volatile boolean radioRequested = false;
-    private boolean radioSpinnerReady = false;
-    private int radioCurrentIndex = -1;
-    private int radioFailoverTried = 0;
-    private final Runnable radioConnectTimeout = new Runnable() { public void run() { MediaPlayer p = radioPlayer; if (p != null && radioRequested) advanceRadioStation(p, "Тайм-аут подключения"); } };
-    private Runnable radioBufferingTimeout;
-    private final List<RadioStation> radioStations = new ArrayList<RadioStation>();
+    private SpeakerIconView speakerIcon;
     private Spinner scaleS;
     private TextView phStatus, gStatus, linksT, linkStatus;
 
@@ -179,7 +158,6 @@ public class MainActivity extends Activity {
     // Сетевые запросы/сканирование не блокируют очередь декодирования кадров.
     private final ExecutorService ioPool = Executors.newSingleThreadExecutor();
     // Загрузка и последовательная проверка радиостанций выполняются отдельно от остальных сетевых задач.
-    private final ExecutorService radioPool = Executors.newSingleThreadExecutor();
     // Сканирование изолировано от сетевых и вспомогательных IO-задач.
     // Очередь ограничена: новое сканирование важнее устаревшего.
     private final ThreadPoolExecutor scanPool = new ThreadPoolExecutor(
@@ -245,57 +223,7 @@ public class MainActivity extends Activity {
         buildUi();
         alarmLaunchPending = getIntent() != null && getIntent().getBooleanExtra("alarm_start_show", false);
         alarmOverrideActive = getSharedPreferences(PREFS, MODE_PRIVATE).getLong("alarm_override_until", 0L) > System.currentTimeMillis();
-        if (alarmLaunchPending) {
-            alarmOverrideActive = true;
-            getWindow().addFlags(WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON | WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED | WindowManager.LayoutParams.FLAG_DISMISS_KEYGUARD);
-            if (getIntent().getBooleanExtra("alarm_force_radio", false) && supportsModernHttps()
-                    && !"music".equals(pref("alarm_source", "radio"))) put("radio_enabled", true);
-        }
-
-        folderE.setText(pref("folder", ""));
-        if (musicFolderE != null) musicFolderE.setText(pref("music_folder", ""));
-        muted = prefB("audio_muted", false);
-        excludeE.setText(pref("exclude_dirs", ""));
-        intervalE.setText(String.valueOf(prefI("interval", 6)));
-        cityE.setText(pref("city", ""));
-        shuffleC.setChecked(prefB("shuffle", true));
-        fadeC.setChecked(prefB("fx_fade", true));
-        slideC.setChecked(prefB("fx_slide", false));
-        kenC.setChecked(prefB("fx_ken", true));
-        darkC.setChecked(prefB("fx_dark", false));
-        if (zoomC != null) zoomC.setChecked(prefB("fx_zoom", false));
-        if (verticalC != null) verticalC.setChecked(prefB("fx_vertical", false));
-        if (supportsAmbiLight()) {
-            if (fillS != null) fillS.setSelection(fillSelectionForMode(prefI("fill_mode", 0)), false);
-            if (prefI("fill_mode", 0) != 0 && !pref("scale", "cover").equals("contain")) put("scale", "contain");
-        } else {
-            put("fill_mode", FILL_OFF);
-        }
-        scheduleC.setChecked(prefB("schedule_enabled", false));
-        protectC.setChecked(prefB("pin_enabled", false));
-        updateScheduleLabels();
-        if (prefB("pin_enabled", false)) setPanelVisible(false);
-        setScaleSelection();
-        applyScale();
-
-        startClock();
-        bootWeather();
-
-        if (supportsModernHttps()) {
-            linksFromPrefs();
-            if (links.size() > 0) renderLinks();
-            ensureRadioPlaylistLoadedOnce();
-        } else {
-            links.clear(); linkPhotos.clear();
-            put("alarm_source", "music"); put("radio_enabled", false);
-        }
-        requestStorageIfNeeded();
-        scheduleDailyAlarms(this);
-        if (alarmLaunchPending && (!supportsModernHttps() || "music".equals(pref("alarm_source", "radio")))) {
-            radioRequested = false; stopRadio(); scanMusicFolder(true);
-        } else if (supportsModernHttps() && prefB("radio_enabled", false) && pref("radio_station_url", "").length() > 0) {
-            radioRequested = true; startRadio(pref("radio_station_url", ""));
-        }
+        if (alarmLaunchPending) scanMusicFolder(true);
     }
 
     /**
@@ -394,12 +322,7 @@ public class MainActivity extends Activity {
             getWindow().addFlags(WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON | WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED | WindowManager.LayoutParams.FLAG_DISMISS_KEYGUARD);
             alarmLaunchPending = true;
             alarmOverrideActive = prefL("alarm_override_until", 0L) > System.currentTimeMillis();
-            boolean forceRadio = intent.getBooleanExtra("alarm_force_radio", false);
-            boolean musicAlarm = forceRadio && (!supportsModernHttps() || "music".equals(pref("alarm_source", "radio")));
-            if (!supportsModernHttps()) put("alarm_source", "music");
-            if (forceRadio) put("radio_enabled", supportsModernHttps() && !musicAlarm);
-            if (musicAlarm) { radioRequested = false; stopRadio(); scanMusicFolder(true); }
-            else if (supportsModernHttps()) { radioRequested = prefB("radio_enabled", false); String url = pref("radio_station_url", ""); if (radioRequested && url.length() > 0) startRadio(url); }
+            scanMusicFolder(true);
             ui.postDelayed(new Runnable() { public void run() { maybeAutoStart(); } }, 700L);
         }
     }
@@ -546,15 +469,13 @@ public class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         playing = false;
-        stopMusic(); stopRadio();
+        stopMusic();
         reqToken++;
         displayToken++;
         scanToken++;
         ui.removeCallbacks(nextRun);
         ui.removeCallbacks(wxRun);
         try { if (activeScan != null) activeScan.cancel(true); } catch (Throwable t) { }
-        // Не оставляем сетевую проверку станций жить после уничтожения Activity.
-        try { radioPool.shutdownNow(); } catch (Throwable t) { }
         try { scanPool.shutdownNow(); } catch (Throwable t) { }
         try { ioPool.shutdownNow(); } catch (Throwable t) { }
         try { cancelPendingDecodeWork(); } catch (Throwable t) { }
@@ -570,7 +491,7 @@ public class MainActivity extends Activity {
         if (darkAnimator != null) darkAnimator.cancel();
         releaseLayer(imgA);
         releaseLayer(imgB);
-        stopRadio();
+
         super.onDestroy();
     }
 
@@ -684,14 +605,14 @@ public class MainActivity extends Activity {
         overlayBox.addView(wxT);
         root.addView(overlayBox);
 
-        radioIcon = new RadioIconView(this);
-        FrameLayout.LayoutParams radioIconLp = new FrameLayout.LayoutParams(dp(42), dp(42), Gravity.BOTTOM | Gravity.LEFT);
-        radioIconLp.leftMargin = dp(12);
-        radioIconLp.bottomMargin = dp(8);
-        radioIcon.setLayoutParams(radioIconLp);
-        radioIcon.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { toggleMute(); } });
-        radioIcon.setVisibility(View.GONE);
-        root.addView(radioIcon);
+        speakerIcon = new SpeakerIconView(this);
+        FrameLayout.LayoutParams speakerIconLp = new FrameLayout.LayoutParams(dp(42), dp(42), Gravity.BOTTOM | Gravity.LEFT);
+        speakerIconLp.leftMargin = dp(12);
+        speakerIconLp.bottomMargin = dp(8);
+        speakerIcon.setLayoutParams(speakerIconLp);
+        speakerIcon.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { toggleMute(); } });
+        speakerIcon.setVisibility(View.GONE);
+        root.addView(speakerIcon);
 
         gearBtn = new GearIconView(this);
         FrameLayout.LayoutParams glp = new FrameLayout.LayoutParams(dp(54), dp(54), Gravity.BOTTOM | Gravity.RIGHT);
@@ -985,70 +906,6 @@ public class MainActivity extends Activity {
         musicStatusT = mkStatus(); panelBox.addView(musicStatusT, vp());
         panelBox.addView(mkText("Поддерживаются только MP3. Воспроизведение встроено в приложение.", 11f, 0xff9eafc2, false), vp());
 
-        if (supportsModernHttps()) {
-        panelBox.addView(mkSection("ОНЛАЙН-РАДИО  /  INTERNET RADIO"), vp());
-        panelBox.addView(mkLabel("Жанр:"), vp());
-        radioGenreS = new Spinner(this);
-        ArrayAdapter<String> genreAdapter = new ArrayAdapter<String>(this, android.R.layout.simple_spinner_item,
-                new String[]{"Загрузка жанров…"});
-        genreAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
-        radioGenreS.setAdapter(genreAdapter);
-        radioGenreS.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
-            public void onItemSelected(AdapterView<?> av, View v, int pos, long id) { if (radioSpinnerReady) showRadioGenre(pos); }
-            public void onNothingSelected(AdapterView<?> av) { }
-        });
-        panelBox.addView(radioGenreS, vp());
-        panelBox.addView(mkLabel("Радиостанция:"), vp());
-        radioStationS = new Spinner(this);
-        ArrayAdapter<String> radioAdapter = new ArrayAdapter<String>(this, android.R.layout.simple_spinner_item,
-                new String[]{"Загрузка списка радиостанций…"});
-        radioAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
-        radioStationS.setAdapter(radioAdapter);
-        radioStationS.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
-            public void onItemSelected(AdapterView<?> av, View v, int pos, long id) {
-                if (!radioSpinnerReady || pos < 0 || pos >= radioVisibleStations.size()) return;
-                RadioStation station = radioVisibleStations.get(pos);
-                radioCurrentIndex = radioStations.indexOf(station);
-                radioFailoverTried = 0;
-                put("radio_station_url", station.url);
-                put("radio_station_name", station.name);
-                refreshRadioFavoriteButton();
-                if (radioRequested) startRadio(station.url);
-            }
-            public void onNothingSelected(AdapterView<?> av) { }
-        });
-        panelBox.addView(radioStationS, vp());
-        radioFavoriteB = mkBtn("☆ Добавить в избранное");
-        panelBox.addView(radioFavoriteB, vp());
-        radioFavoriteB.setOnClickListener(new View.OnClickListener() {
-            public void onClick(View v) {
-                if (radioCurrentIndex < 0 || radioCurrentIndex >= radioStations.size()) return;
-                toggleRadioFavorite(radioStations.get(radioCurrentIndex));
-            }
-        });
-        Button radioExportB = mkBtn("Экспорт плейлиста и избранного");
-        panelBox.addView(radioExportB, vp());
-        radioExportB.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { exportRadioPlaylist(); } });
-        Button radioImportB = mkBtn("Импорт плейлиста");
-        panelBox.addView(radioImportB, vp());
-        radioImportB.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { importRadioPlaylist(); } });
-        Button radioRefreshB = mkBtn("Обновить список станций из Radio Browser");
-        panelBox.addView(radioRefreshB, vp());
-        radioRefreshB.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { refreshRadioStationsManually(); } });
-        radioValidateB = mkBtn("Проверить доступность всех станций");
-        panelBox.addView(radioValidateB, vp());
-        radioValidateB.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { validateCurrentRadioPlaylist(); } });
-        radioEnabledC = mkCheck("Воспроизводить звук радио", prefB("radio_enabled", false));
-        panelBox.addView(radioEnabledC, vp());
-        radioStatusT = mkStatus();
-        panelBox.addView(radioStatusT, vp());
-        radioEnabledC.setOnCheckedChangeListener(new android.widget.CompoundButton.OnCheckedChangeListener() {
-            public void onCheckedChanged(android.widget.CompoundButton button, boolean checked) {
-                applyRadioEnabled(checked);
-            }
-        });
-        }
-
         panelBox.addView(mkSection("ЗАПУСК УСТРОЙСТВА  /  STARTUP"), vp());
         autoStartC = mkCheck("Автозапуск PhotoFrame при включении планшета", prefB("autostart_enabled", false));
         panelBox.addView(autoStartC, vp());
@@ -1083,24 +940,13 @@ public class MainActivity extends Activity {
         panelBox.addView(mkText("Вне расписания приложение скрывает показ и убирает принудительное удержание экрана. Само устройство должно быть настроено на автоматическое пробуждение, если оно поддерживает такую функцию.", 11f, 0xff9eafc2, false), vp());
 
         panelBox.addView(mkSection("БУДИЛЬНИК  /  ALARM"), vp());
-        if (supportsModernHttps()) {
-            panelBox.addView(mkLabel("Источник звука будильника"), vp());
-            alarmSourceS = new Spinner(this);
-            ArrayAdapter<String> alarmSourceAdapter = new ArrayAdapter<String>(this, android.R.layout.simple_spinner_item, new String[]{"Радио", "Локальная музыка"});
-            alarmSourceAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
-            alarmSourceS.setAdapter(alarmSourceAdapter); alarmSourceS.setSelection("music".equals(pref("alarm_source", "radio")) ? 1 : 0, false);
-            alarmSourceS.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() { public void onItemSelected(AdapterView<?> p, View v, int pos, long id) { put("alarm_source", pos == 1 ? "music" : "radio"); } public void onNothingSelected(AdapterView<?> p) { } });
-            panelBox.addView(alarmSourceS, vp());
-        } else put("alarm_source", "music");
         alarmEnabledC = mkCheck("Включать слайдшоу по будильнику", prefB("alarm_enabled", false));
         panelBox.addView(alarmEnabledC, vp());
         Button alarmTimeB = mkBtn("Время будильника");
         alarmTimeT = mkText(pref("alarm_time", "07:00"), 16f, 0xffe4eaf2, true);
         panelBox.addView(alarmTimeB, vp());
         panelBox.addView(alarmTimeT, vp());
-        panelBox.addView(mkText(supportsModernHttps()
-                ? "Каждый день в указанное время экран включится и запустится слайдшоу. Источник звука выбирается выше."
-                : "Каждый день в указанное время экран включится и запустится слайдшоу. Звук будильника — музыка из выбранной локальной папки.", 11f, 0xff9eafc2, false), vp());
+        panelBox.addView(mkText("Каждый день в указанное время экран включится и запустится слайдшоу. Звук будильника — MP3 из выбранной локальной папки.", 11f, 0xff9eafc2, false), vp());
         alarmEnabledC.setOnCheckedChangeListener(new android.widget.CompoundButton.OnCheckedChangeListener() {
             public void onCheckedChanged(android.widget.CompoundButton button, boolean checked) {
                 put("alarm_enabled", checked); scheduleDailyAlarms(MainActivity.this);
@@ -1438,20 +1284,20 @@ public class MainActivity extends Activity {
         }
     }
 
-    private boolean isRadioPlaying(){try{return radioPlayer!=null&&radioPlayer.isPlaying();}catch(Throwable t){return false;}}
     private boolean isMusicPlaying(){try{return musicPlayer!=null&&musicPlayer.isPlaying();}catch(Throwable t){return false;}}
-    private void updatePlaybackBar(){if(playbackBar==null)return;boolean radio=isRadioPlaying(),music=isMusicPlaying(),audioActive=radio||music;boolean controlsVisible=!panelOpen&&!muted&&audioActive;playbackBar.setBackgroundColor(Color.TRANSPARENT);playbackBar.setVisibility(controlsVisible?View.VISIBLE:View.GONE);if(controlsVisible){playbackInfoT.setText(radio?pref("radio_station_name","Радио"):(musicCurrentIndex>=0&&musicCurrentIndex<musicTracks.size()?musicTrackName(musicTracks.get(musicCurrentIndex)):"Аудио"));playbackBar.bringToFront();}if(radioIcon!=null){radioIcon.setPlaying(!muted);boolean speakerVisible=!panelOpen&&audioActive;radioIcon.setVisibility(speakerVisible?View.VISIBLE:View.GONE);if(speakerVisible)radioIcon.bringToFront();}}
-    private void toggleMute(){muted=!muted;put("audio_muted",muted);float v=muted?0f:1f;try{if(radioPlayer!=null)radioPlayer.setVolume(v,v);}catch(Throwable ignored){}try{if(musicPlayer!=null)musicPlayer.setVolume(v);}catch(Throwable ignored){}if(radioIcon!=null)radioIcon.setPlaying(!muted);updatePlaybackBar();}
-    private void stepPlayback(int delta){if(isRadioPlaying()){if(radioStations.isEmpty())return;radioCurrentIndex=(radioCurrentIndex+delta+radioStations.size())%radioStations.size();radioFailoverTried=0;RadioStation st=radioStations.get(radioCurrentIndex);put("radio_station_url",st.url);put("radio_station_name",st.name);if(radioStationS!=null){boolean ready=radioSpinnerReady;radioSpinnerReady=false;radioStationS.setSelection(radioCurrentIndex,false);radioSpinnerReady=ready;}startRadio(st.url);}else if(isMusicPlaying()||musicPlayer!=null){if(musicTracks.isEmpty())return;playMusicAt((musicCurrentIndex+delta+musicTracks.size())%musicTracks.size());}}
+    private void updateSpeakerIcon(){if(speakerIcon==null)return;boolean active=isMusicPlaying();speakerIcon.setPlaying(!muted);speakerIcon.setVisibility(panelOpen||!active?View.GONE:View.VISIBLE);updatePlaybackBar();}
+    private void updatePlaybackBar(){if(playbackBar==null)return;boolean music=isMusicPlaying(),controlsVisible=!panelOpen&&!muted&&music;playbackBar.setBackgroundColor(Color.TRANSPARENT);playbackBar.setVisibility(controlsVisible?View.VISIBLE:View.GONE);if(controlsVisible){playbackInfoT.setText(musicCurrentIndex>=0&&musicCurrentIndex<musicTracks.size()?musicTrackName(musicTracks.get(musicCurrentIndex)):"Аудио");playbackBar.bringToFront();}if(speakerIcon!=null){speakerIcon.setPlaying(!muted);boolean speakerVisible=!panelOpen&&music;speakerIcon.setVisibility(speakerVisible?View.VISIBLE:View.GONE);if(speakerVisible)speakerIcon.bringToFront();}}
+    private void toggleMute(){muted=!muted;put("audio_muted",muted);float v=muted?0f:1f;try{if(musicPlayer!=null)musicPlayer.setVolume(v);}catch(Throwable ignored){}if(speakerIcon!=null)speakerIcon.setPlaying(!muted);updatePlaybackBar();}
+    private void stepPlayback(int delta){if(isMusicPlaying()||musicPlayer!=null){if(musicTracks.isEmpty())return;playMusicAt((musicCurrentIndex+delta+musicTracks.size())%musicTracks.size());}}
     private void stopMusic(){Mp3PlaybackEngine old=musicPlayer;musicPlayer=null;if(old!=null){try{old.stop();}catch(Throwable ignored){}}updatePlaybackBar();}
-    private void scanMusicFolder(final boolean start){final String path=musicFolderE==null?pref("music_folder",""):musicFolderE.getText().toString().trim();if(path.length()==0){musicStatus("Сначала выберите папку с музыкой.",true);return;}if(path.startsWith("content://")){scanSafMusicFolder(Uri.parse(path),start);return;}put("music_folder",path);musicStatus("Ищу аудиофайлы…",false);ioPool.execute(new Runnable(){public void run(){final List<File> found=new ArrayList<File>();collectMusic(resolveDir(path),found,0);Collections.sort(found,new java.util.Comparator<File>(){public int compare(File x,File y){return x.getName().compareToIgnoreCase(y.getName());}});ui.post(new Runnable(){public void run(){musicTracks.clear();musicTracks.addAll(found);musicTrackNames.clear();musicTrackSources.clear();failedMusicTracks.clear();musicCurrentIndex=-1;if(found.isEmpty()){stopMusic();musicStatus("В папке не найдено аудиофайлов.",true);}else{musicStatus("Найдено файлов: "+found.size(),false);if(start){radioRequested=false;put("radio_enabled",false);stopRadio();playMusicAt(0);}}}});}});}
+    private void scanMusicFolder(final boolean start){final String path=musicFolderE==null?pref("music_folder",""):musicFolderE.getText().toString().trim();if(path.length()==0){musicStatus("Сначала выберите папку с музыкой.",true);return;}if(path.startsWith("content://")){scanSafMusicFolder(Uri.parse(path),start);return;}put("music_folder",path);musicStatus("Ищу аудиофайлы…",false);ioPool.execute(new Runnable(){public void run(){final List<File> found=new ArrayList<File>();collectMusic(resolveDir(path),found,0);Collections.sort(found,new java.util.Comparator<File>(){public int compare(File x,File y){return x.getName().compareToIgnoreCase(y.getName());}});ui.post(new Runnable(){public void run(){musicTracks.clear();musicTracks.addAll(found);musicTrackNames.clear();musicTrackSources.clear();failedMusicTracks.clear();musicCurrentIndex=-1;if(found.isEmpty()){stopMusic();musicStatus("В папке не найдено аудиофайлов.",true);}else{musicStatus("Найдено файлов: "+found.size(),false);if(start){playMusicAt(0);}}}});}});}
     private void collectMusic(File dir,List<File> out,int depth){if(dir==null||depth>12||out.size()>=2000||!dir.canRead())return;File[] fs=dir.listFiles();if(fs==null)return;for(File f:fs){if(out.size()>=2000)return;if(f.isDirectory()){collectMusic(f,out,depth+1);}else if(f.isFile()&&f.canRead()&&f.getName().toLowerCase(java.util.Locale.US).endsWith(".mp3")){out.add(f);}}}
     private void playMusicAt(final int index){
         if(index<0||index>=musicTracks.size())return;
         final File track=musicTracks.get(index);
         final String source=musicTrackSources.containsKey(track.getPath())?musicTrackSources.get(track.getPath()):track.getPath();
         failedMusicTracks.remove(track.getPath());
-        stopRadio();radioRequested=false;put("radio_enabled",false);stopMusic();
+stopMusic();
         musicCurrentIndex=index;
         final Mp3PlaybackEngine player=new Mp3PlaybackEngine();
         musicPlayer=player;
@@ -1507,7 +1353,7 @@ public class MainActivity extends Activity {
             runOnUiThread(new Runnable(){public void run(){musicTracks.clear();musicTrackNames.clear();musicTrackSources.clear();failedMusicTracks.clear();musicCurrentIndex=-1;
                 for(int i=0;i<tracks.size();i++){String[] item=tracks.get(i);File key=new File("saf-track-"+i+".mp3");musicTracks.add(key);musicTrackNames.put(key.getPath(),item[1]);musicTrackSources.put(key.getPath(),item[0]);}
                 if(tracks.isEmpty()){stopMusic();musicStatus("В выбранной папке не найдено аудиофайлов или нет доступа.",true);}
-                else{musicStatus("Найдено файлов: "+tracks.size(),false);if(start){radioRequested=false;put("radio_enabled",false);stopRadio();playMusicAt(0);}}
+                else{musicStatus("Найдено файлов: "+tracks.size(),false);if(start){playMusicAt(0);}}
             }});
         }});
     }
@@ -1536,656 +1382,10 @@ public class MainActivity extends Activity {
     private class GearIconView extends View{private final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);GearIconView(Context c){super(c);setClickable(true);setFocusable(true);}protected void onDraw(Canvas c){super.onDraw(c);float x=getWidth()/2f,y=getHeight()/2f,r=dp(10);p.setColor(0x99ffffff);p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(dp(3));p.setStrokeCap(Paint.Cap.ROUND);for(int i=0;i<8;i++){double a=Math.PI*i/4;c.drawLine(x+(float)Math.cos(a)*r,y+(float)Math.sin(a)*r,x+(float)Math.cos(a)*(r+dp(5)),y+(float)Math.sin(a)*(r+dp(5)),p);}c.drawCircle(x,y,r,p);c.drawCircle(x,y,dp(3),p);}}
     private class IconButtonView extends View{private final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);private final boolean forward;IconButtonView(Context c,boolean f){super(c);forward=f;setClickable(true);setFocusable(true);}protected void onDraw(Canvas c){super.onDraw(c);float x=getWidth()/2f,y=getHeight()/2f;p.setColor(Color.WHITE);p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(dp(2.5f));p.setStrokeCap(Paint.Cap.ROUND);p.setStrokeJoin(Paint.Join.ROUND);Path a=new Path();if(forward){a.moveTo(x-dp(6),y-dp(11));a.lineTo(x+dp(5),y);a.lineTo(x-dp(6),y+dp(11));}else{a.moveTo(x+dp(6),y-dp(11));a.lineTo(x-dp(5),y);a.lineTo(x+dp(6),y+dp(11));}c.drawPath(a,p);}}
 
-    private static class RadioStation {
-        final String uuid;
-        final String name;
-        final String url;
-        final List<String> genres = new ArrayList<String>();
-        RadioStation(String uuid, String name, String url) {
-            this.uuid = uuid == null ? "" : uuid;
-            this.name = name == null || name.length() == 0 ? "Радиостанция" : name;
-            this.url = url;
-        }
-        void addGenre(String genre) {
-            if (genre != null && genre.length() > 0 && !genres.contains(genre)) genres.add(genre);
-        }
-        boolean hasGenre(String genre) { return genres.contains(genre); }
-        String sortGenre() { return genres.isEmpty() ? "Без жанра" : genres.get(0); }
-    }
-
-    private static final String[][] RADIO_CATEGORY_TAGS = {
-        {"Новости", "news", "новости"},
-        {"Разговорные", "talk", "информационные", "разговорные"},
-        {"Поп", "pop", "поп"},
-        {"Рок", "rock", "рок"},
-        {"Танцевальная", "dance", "танцевальная"},
-        {"Электронная", "electronic", "электронная"},
-        {"Джаз", "jazz", "джаз"},
-        {"Классическая", "classical", "классическая"},
-        {"Релакс", "chillout", "релакс"},
-        {"Хип-хоп / рэп", "hip hop", "рэп", "хип-хоп"},
-        {"Шансон", "шансон"},
-        {"80-е", "80s", "80-е"},
-        {"90-е", "90s", "90-е"},
-        {"70-е", "70s"},
-        {"60-е", "60s"},
-        {"Ретро", "retro", "ретро"},
-        {"Детские", "kids", "детские", "детское", "детская"},
-        {"Спорт", "sport", "спорт"},
-        {"Религия", "religion", "религия"},
-        {"Фолк", "folk", "фолк"},
-        {"Этно", "ethno", "этно"},
-        {"Игры", "game", "игры"},
-        {"Авто", "auto", "авто"},
-        {"Армия", "military", "армия"},
-        {"Юмор", "юмор", "humor"},
-        {"Романтика", "romance", "романтика"},
-        {"Любовь", "love"},
-        {"Бард / авторская песня", "бард", "авторская песня"},
-        {"Народная", "narod", "народная"}
-    };
-
-    private void ensureRadioPlaylistLoadedOnce() {
-        if (radioAutoRefreshAttempted || !radioStations.isEmpty() || radioLoadRunning) return;
-        radioAutoRefreshAttempted = true;
-        loadRadioStations();
-    }
-
-    private void refreshRadioStationsManually() {
-        if (radioLoadRunning || radioValidationRunning) {
-            radioStatus("Дождитесь завершения текущей загрузки или проверки.", false);
-            return;
-        }
-        loadRadioStations();
-    }
-
-    private void loadRadioStations() {
-        if (!supportsModernHttps() || radioLoadRunning) return;
-        radioLoadRunning = true;
-        if (radioStatusT != null) radioStatus("Загружаю категории Radio Browser…", false);
-        radioPool.execute(new Runnable() {
-            public void run() {
-                final Map<String, RadioStation> unique = new java.util.LinkedHashMap<String, RadioStation>();
-                int requests = 0;
-                try {
-                    for (int categoryIndex = 0; categoryIndex < RADIO_CATEGORY_TAGS.length; categoryIndex++) {
-                        String[] category = RADIO_CATEGORY_TAGS[categoryIndex];
-                        String displayGenre = category[0];
-                        for (int tagIndex = 1; tagIndex < category.length; tagIndex++) {
-                            if (Thread.currentThread().isInterrupted()) { radioLoadRunning = false; return; }
-                            String tag = category[tagIndex];
-                            String endpoint = "https://de1.api.radio-browser.info/json/stations/search?countrycode=RU&hidebroken=true&order=clickcount&limit=500&tagList="
-                                    + URLEncoder.encode(tag, "UTF-8");
-                            HttpURLConnection connection = null;
-                            BufferedReader reader = null;
-                            try {
-                                URL api = new URL(endpoint);
-                                connection = (HttpURLConnection) api.openConnection();
-                                if (connection instanceof HttpsURLConnection) ((HttpsURLConnection) connection).setSSLSocketFactory(tlsFactory());
-                                connection.setConnectTimeout(8000);
-                                connection.setReadTimeout(12000);
-                                connection.setRequestProperty("User-Agent", "PhotoFrame/1.5 (Android)");
-                                connection.setRequestProperty("Accept", "application/json");
-                                reader = new BufferedReader(new InputStreamReader(connection.getInputStream(), "UTF-8"));
-                                StringBuilder body = new StringBuilder();
-                                char[] buf = new char[8192];
-                                int n;
-                                while ((n = reader.read(buf)) != -1) body.append(buf, 0, n);
-                                JSONArray array = new JSONArray(body.toString());
-                                for (int i = 0; i < array.length(); i++) {
-                                    JSONObject item = array.optJSONObject(i);
-                                    if (item == null) continue;
-                                    String stream = item.optString("url_resolved", "");
-                                    if (stream.length() == 0) stream = item.optString("url", "");
-                                    if (!stream.startsWith("http://") && !stream.startsWith("https://")) continue;
-                                    String uuid = item.optString("stationuuid", "");
-                                    String key = uuid.length() > 0 ? "id:" + uuid : "url:" + stream.trim().toLowerCase(java.util.Locale.US);
-                                    RadioStation station = unique.get(key);
-                                    if (station == null) {
-                                        station = new RadioStation(uuid, item.optString("name", "Радиостанция"), stream);
-                                        unique.put(key, station);
-                                    }
-                                    station.addGenre(displayGenre);
-                                }
-                            } catch (Throwable requestError) {
-                                // Ошибка одной категории не должна прерывать загрузку остальных.
-                            } finally {
-                                if (reader != null) try { reader.close(); } catch (Throwable ignored) { }
-                                if (connection != null) connection.disconnect();
-                            }
-                            requests++;
-                            if (requests % 10 == 0) {
-                                final int completed = requests;
-                                radioStatus("Загружено запросов категорий: " + completed + " · уникальных станций: " + unique.size(), false);
-                            }
-                        }
-                    }
-                } catch (final Throwable error) {
-                    ui.post(new Runnable() { public void run() {
-                        radioStatus("Не удалось полностью загрузить категории Radio Browser. Проверьте интернет.", true);
-                    }});
-                    if (unique.isEmpty()) { radioLoadRunning = false; return; }
-                }
-                if (unique.isEmpty()) {
-                    radioLoadRunning = false;
-                    radioStatus("Radio Browser не вернул станции по заданным категориям.", true);
-                    return;
-                }
-                final List<RadioStation> initialList = new ArrayList<RadioStation>(unique.values());
-                sortRadioStations(initialList);
-                ui.post(new Runnable() { public void run() {
-                    showRadioStations(initialList);
-                    radioStatus("Загружено " + initialList.size() + " уникальных станций. Проверяю доступность…", false);
-                }});
-                List<RadioStation> valid = new ArrayList<RadioStation>();
-                // Проверяем весь список уникальных станций строго последовательно.
-                // Map больше не нужен: освобождаем его до длительной сетевой проверки.
-                unique.clear();
-                final int validationLimit = initialList.size();
-                int checked = 0;
-                for (int i = 0; i < validationLimit; i++) {
-                    if (Thread.currentThread().isInterrupted()) { radioLoadRunning = false; return; }
-                    RadioStation station = initialList.get(i);
-                    if (isRadioStationReachable(station.url)) valid.add(station);
-                    checked++;
-                    if (checked % 25 == 0 || checked == validationLimit) {
-                        final int done = checked, total = validationLimit, good = valid.size();
-                        radioStatus("Проверка станций: " + done + " из " + total + " · доступно " + good, false);
-                    }
-                }
-                sortRadioStations(valid);
-                final List<RadioStation> result = valid;
-                ui.post(new Runnable() { public void run() {
-                    radioLoadRunning = false;
-                    showRadioStations(result);
-                    radioStatus("Проверка завершена: доступны " + result.size() + " из " + validationLimit + " станций.", false);
-                }});
-            }
-        });
-    }
-
-    // Короткая проверка заголовков потока. Полный каталог не сканируем:
-    // недоступные станции дополнительно исключаются автоматическим failover при запуске.
-    private boolean isRadioStationReachable(String streamUrl) {
-        HttpURLConnection connection = null;
-        try {
-            connection = (HttpURLConnection) new URL(streamUrl).openConnection();
-            if (connection instanceof HttpsURLConnection) {
-                ((HttpsURLConnection) connection).setSSLSocketFactory(tlsFactory());
-            }
-            connection.setConnectTimeout(2500);
-            connection.setReadTimeout(2500);
-            connection.setInstanceFollowRedirects(true);
-            connection.setUseCaches(false);
-            connection.setRequestMethod("GET");
-            connection.setRequestProperty("User-Agent", "PhotoFrame/1.5 (Android)");
-            connection.setRequestProperty("Range", "bytes=0-0");
-            connection.setRequestProperty("Connection", "close");
-            int code = connection.getResponseCode();
-            // Закрываем входной/ошибочный поток до disconnect, чтобы не оставлять
-            // сокеты и буферы незавершёнными при тысячах последовательных проверок.
-            InputStream response = null;
-            try {
-                response = code >= 400 ? connection.getErrorStream() : connection.getInputStream();
-                if (response != null) {
-                    byte[] one = new byte[1];
-                    response.read(one);
-                }
-            } catch (Throwable ignored) { }
-            finally {
-                if (response != null) try { response.close(); } catch (Throwable ignored) { }
-            }
-            return code >= 200 && code < 400;
-        } catch (Throwable ignored) {
-            return false;
-        } finally {
-            if (connection != null) connection.disconnect();
-        }
-    }
-
-    private void validateCurrentRadioPlaylist() {
-        if (radioValidationRunning) {
-            radioStatus("Проверка уже выполняется.", false);
-            return;
-        }
-        if (radioStations.isEmpty()) {
-            radioStatus("Сначала загрузите или импортируйте плейлист.", true);
-            return;
-        }
-        final List<RadioStation> snapshot = new ArrayList<RadioStation>(radioStations);
-        radioValidationRunning = true;
-        if (radioValidateB != null) radioValidateB.setEnabled(false);
-        radioStatus("Начинаю полную проверку: " + snapshot.size() + " станций…", false);
-        radioPool.execute(new Runnable() {
-            public void run() {
-                final List<RadioStation> valid = new ArrayList<RadioStation>();
-                for (int i = 0; i < snapshot.size(); i++) {
-                    if (Thread.currentThread().isInterrupted()) return;
-                    RadioStation station = snapshot.get(i);
-                    if (isRadioStationReachable(station.url)) valid.add(station);
-                    if ((i + 1) % 25 == 0 || i + 1 == snapshot.size()) {
-                        final int done = i + 1, total = snapshot.size(), good = valid.size();
-                        radioStatus("Проверка станций: " + done + " из " + total + " · доступно " + good, false);
-                    }
-                }
-                sortRadioStations(valid);
-                ui.post(new Runnable() { public void run() {
-                    radioValidationRunning = false;
-                    if (radioValidateB != null) radioValidateB.setEnabled(true);
-                    showRadioStations(valid);
-                    radioStatus("Проверка завершена: доступны " + valid.size() + " из " + snapshot.size() + " станций.", false);
-                }});
-            }
-        });
-    }
-
-    private void exportRadioPlaylist() {
-        try {
-            JSONArray stations = new JSONArray();
-            for (int i = 0; i < radioStations.size(); i++) {
-                RadioStation station = radioStations.get(i);
-                JSONObject item = new JSONObject();
-                item.put("uuid", station.uuid);
-                item.put("name", station.name);
-                item.put("url", station.url);
-                JSONArray categories = new JSONArray();
-                for (int j = 0; j < station.genres.size(); j++) categories.put(station.genres.get(j));
-                item.put("categories", categories);
-                stations.put(item);
-            }
-            JSONObject root = new JSONObject();
-            root.put("format", "PhotoFrameRadioPlaylist");
-            root.put("version", 1);
-            root.put("stations", stations);
-            JSONArray favorites = new JSONArray();
-            for (String id : radioFavoriteIds()) favorites.put(id);
-            root.put("favorites", favorites);
-            pendingRadioExportJson = root.toString(2);
-
-            if (Build.VERSION.SDK_INT >= 19) {
-                Intent intent = new Intent("android.intent.action.CREATE_DOCUMENT");
-                intent.addCategory(Intent.CATEGORY_OPENABLE);
-                intent.setType("application/json");
-                intent.putExtra(Intent.EXTRA_TITLE, "radio-playlist.json");
-                startActivityForResult(intent, REQUEST_RADIO_EXPORT);
-                radioStatus("Выберите место для сохранения плейлиста.", false);
-            } else {
-                File out = new File(Environment.getExternalStorageDirectory(), "radio-playlist.json");
-                try {
-                    writeRadioExportFile(out);
-                } catch (Throwable publicStorageError) {
-                    File appDir = getExternalFilesDir(null);
-                    if (appDir == null) appDir = getFilesDir();
-                    out = new File(appDir, "radio-playlist.json");
-                    writeRadioExportFile(out);
-                }
-                radioStatus("Экспортировано " + stations.length() + " станций: " + out.getAbsolutePath(), false);
-            }
-        } catch (Throwable error) {
-            pendingRadioExportJson = null;
-            radioStatus("Ошибка экспорта плейлиста: " + error.getMessage(), true);
-        }
-    }
-
-    private void writeRadioExportFile(File out) throws Exception {
-        FileOutputStream stream = new FileOutputStream(out);
-        try {
-            stream.write(pendingRadioExportJson.getBytes("UTF-8"));
-            stream.flush();
-        } finally {
-            stream.close();
-        }
-        pendingRadioExportJson = null;
-    }
-
-    private void writeRadioExportUri(Uri uri) {
-        try {
-            if (pendingRadioExportJson == null) throw new java.io.IOException("Нет данных для экспорта");
-            java.io.OutputStream stream = getContentResolver().openOutputStream(uri);
-            if (stream == null) throw new java.io.IOException("Не удалось открыть файл для записи");
-            try {
-                stream.write(pendingRadioExportJson.getBytes("UTF-8"));
-                stream.flush();
-            } finally { stream.close(); }
-            pendingRadioExportJson = null;
-            radioStatus("Плейлист успешно экспортирован.", false);
-        } catch (Throwable error) {
-            radioStatus("Ошибка экспорта плейлиста: " + error.getMessage(), true);
-        }
-    }
-
-    private void importRadioPlaylist() {
-        try {
-            Intent intent = new Intent(Intent.ACTION_GET_CONTENT);
-            intent.setType("application/json");
-            intent.addCategory(Intent.CATEGORY_OPENABLE);
-            startActivityForResult(Intent.createChooser(intent, "Выберите radio-playlist.json"), REQUEST_RADIO_IMPORT);
-        } catch (Throwable error) {
-            radioStatus("Не удалось открыть выбор файла.", true);
-        }
-    }
-
-    private void readRadioPlaylist(Uri uri) {
-        try {
-            InputStream in = getContentResolver().openInputStream(uri);
-            if (in == null) throw new java.io.IOException("Файл недоступен");
-            ByteArrayOutputStream bytes = new ByteArrayOutputStream();
-            try {
-                byte[] buffer = new byte[8192];
-                int n;
-                while ((n = in.read(buffer)) != -1) {
-                    if (bytes.size() + n > 8 * 1024 * 1024) throw new java.io.IOException("Файл плейлиста слишком большой");
-                    bytes.write(buffer, 0, n);
-                }
-            } finally { in.close(); }
-            JSONObject root = new JSONObject(new String(bytes.toByteArray(), "UTF-8"));
-            JSONArray array = root.optJSONArray("stations");
-            if (array == null) throw new java.io.IOException("В файле нет списка станций");
-            Map<String, RadioStation> unique = new java.util.LinkedHashMap<String, RadioStation>();
-            for (int i = 0; i < array.length(); i++) {
-                JSONObject item = array.optJSONObject(i);
-                if (item == null) continue;
-                String uuid = item.optString("uuid", "");
-                String url = item.optString("url", "");
-                if (!url.startsWith("http://") && !url.startsWith("https://")) continue;
-                String key = uuid.length() > 0 ? "id:" + uuid : "url:" + url.trim().toLowerCase(java.util.Locale.US);
-                RadioStation station = unique.get(key);
-                if (station == null) {
-                    station = new RadioStation(uuid, item.optString("name", "Радиостанция"), url);
-                    unique.put(key, station);
-                }
-                JSONArray cats = item.optJSONArray("categories");
-                if (cats != null) for (int j = 0; j < cats.length(); j++) station.addGenre(cats.optString(j, ""));
-            }
-            if (unique.isEmpty()) throw new java.io.IOException("В файле нет корректных станций");
-            JSONArray fav = root.optJSONArray("favorites");
-            JSONArray cleanFav = new JSONArray();
-            java.util.Set<String> ids = new java.util.HashSet<String>();
-            if (fav != null) for (int i = 0; i < fav.length(); i++) {
-                String id = fav.optString(i, "");
-                if (id.length() > 0 && ids.add(id)) cleanFav.put(id);
-            }
-            put("radio_favorites", cleanFav.toString());
-            List<RadioStation> imported = new ArrayList<RadioStation>(unique.values());
-            sortRadioStations(imported);
-            showRadioStations(imported);
-            radioStatus("Импортировано " + imported.size() + " станций и " + cleanFav.length() + " избранных. Запустите проверку доступности.", false);
-        } catch (Throwable error) {
-            radioStatus("Ошибка импорта плейлиста: " + error.getMessage(), true);
-        }
-    }
-
-    private void sortRadioStations(List<RadioStation> stations) {
-        Collections.sort(stations, new java.util.Comparator<RadioStation>() {
-            public int compare(RadioStation a, RadioStation b) {
-                int g = a.sortGenre().compareToIgnoreCase(b.sortGenre());
-                return g != 0 ? g : a.name.compareToIgnoreCase(b.name);
-            }
-        });
-    }
-
-    private java.util.Set<String> radioFavoriteIds() {
-        java.util.Set<String> ids = new java.util.HashSet<String>();
-        try {
-            JSONArray a = new JSONArray(pref("radio_favorites", "[]"));
-            for (int i = 0; i < a.length(); i++) ids.add(a.getString(i));
-        } catch (Throwable ignored) { }
-        return ids;
-    }
-
-    private boolean isRadioFavorite(RadioStation station) {
-        return station != null && station.uuid.length() > 0 && radioFavoriteIds().contains(station.uuid);
-    }
-
-    private void toggleRadioFavorite(RadioStation station) {
-        if (station == null || station.uuid.length() == 0) {
-            radioStatus("У этой станции нет идентификатора для сохранения.", true);
-            return;
-        }
-        java.util.Set<String> ids = radioFavoriteIds();
-        if (ids.contains(station.uuid)) ids.remove(station.uuid); else ids.add(station.uuid);
-        JSONArray a = new JSONArray();
-        for (String id : ids) a.put(id);
-        put("radio_favorites", a.toString());
-        refreshRadioFavoriteButton();
-        if (radioGenreS != null && radioGenreS.getSelectedItemPosition() == 1) showRadioGenre(1);
-    }
-
-    private void refreshRadioFavoriteButton() {
-        if (radioFavoriteB == null || radioCurrentIndex < 0 || radioCurrentIndex >= radioStations.size()) return;
-        radioFavoriteB.setText(isRadioFavorite(radioStations.get(radioCurrentIndex))
-                ? "★ Убрать из избранного" : "☆ Добавить в избранное");
-    }
-
-    private void showRadioGenre(int genrePosition) {
-        if (radioGenreS == null || radioStationS == null) return;
-        String selectedGenre = String.valueOf(radioGenreS.getSelectedItem());
-        radioVisibleStations.clear();
-        for (int i = 0; i < radioStations.size(); i++) {
-            RadioStation station = radioStations.get(i);
-            if (genrePosition == 1) {
-                if (isRadioFavorite(station)) radioVisibleStations.add(station);
-            } else if (genrePosition == 0 || station.hasGenre(selectedGenre)) {
-                radioVisibleStations.add(station);
-            }
-        }
-        List<String> names = new ArrayList<String>();
-        for (int i = 0; i < radioVisibleStations.size(); i++) names.add(radioVisibleStations.get(i).name);
-        if (names.isEmpty()) names.add(genrePosition == 1 ? "В избранном пока пусто" : "Нет станций");
-        ArrayAdapter<String> adapter = new ArrayAdapter<String>(this, android.R.layout.simple_spinner_item, names);
-        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
-        radioSpinnerReady = false;
-        radioStationS.setAdapter(adapter);
-        int selected = 0;
-        String saved = pref("radio_station_url", "");
-        for (int i = 0; i < radioVisibleStations.size(); i++) if (radioVisibleStations.get(i).url.equals(saved)) { selected = i; break; }
-        if (!radioVisibleStations.isEmpty()) radioStationS.setSelection(selected, false);
-        radioSpinnerReady = true;
-        if (!radioVisibleStations.isEmpty()) {
-            RadioStation station = radioVisibleStations.get(selected);
-            radioCurrentIndex = radioStations.indexOf(station);
-            if (pref("radio_station_url", "").length() == 0) {
-                put("radio_station_url", station.url);
-                put("radio_station_name", station.name);
-            }
-            refreshRadioFavoriteButton();
-        }
-    }
-
-    private void showRadioStations(List<RadioStation> stations) {
-        radioStations.clear();
-        radioStations.addAll(stations);
-        if (radioStationS == null || radioGenreS == null) return;
-        java.util.Set<String> genreSet = new java.util.TreeSet<String>(String.CASE_INSENSITIVE_ORDER);
-        for (int i = 0; i < stations.size(); i++) genreSet.addAll(stations.get(i).genres);
-        List<String> genres = new ArrayList<String>();
-        genres.add("Все жанры");
-        genres.add("★ Избранное");
-        genres.addAll(genreSet);
-        ArrayAdapter<String> genreAdapter = new ArrayAdapter<String>(this, android.R.layout.simple_spinner_item, genres);
-        genreAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
-        radioSpinnerReady = false;
-        radioGenreS.setAdapter(genreAdapter);
-        radioGenreS.setSelection(0, false);
-        radioSpinnerReady = true;
-        showRadioGenre(0);
-        String selected = pref("radio_station_url", "");
-        for (int i = 0; i < stations.size(); i++) if (stations.get(i).url.equals(selected)) {
-            radioCurrentIndex = i;
-            put("radio_station_name", stations.get(i).name);
-            break;
-        }
-        radioStatus(stations.size() + " доступных радиостанций загружено", false);
-        if (radioEnabledC != null) radioEnabledC.setChecked(prefB("radio_enabled", false));
-        refreshRadioFavoriteButton();
-    }
-
-    private void syncRadioSpinnerSelection() {
-        if (radioStationS == null) return;
-        for (int i = 0; i < radioVisibleStations.size(); i++) {
-            if (radioStations.indexOf(radioVisibleStations.get(i)) == radioCurrentIndex) {
-                boolean ready = radioSpinnerReady;
-                radioSpinnerReady = false;
-                radioStationS.setSelection(i, false);
-                radioSpinnerReady = ready;
-                return;
-            }
-        }
-    }
-
-    private void radioStatus(final String message, final boolean error) {
-        if (radioStatusT == null) return;
-        runOnUiThread(new Runnable() { public void run() {
-            if (radioStatusT != null) {
-                radioStatusT.setText(message);
-                radioStatusT.setTextColor(error ? 0xffff8a80 : 0xff9eafc2);
-            }
-        }});
-    }
-
-    private void startRadio(final String streamUrl) {
-        if (streamUrl == null || streamUrl.length() == 0 || !radioRequested) return;
-        stopMusic();
-        stopRadio();
-        try {
-            final MediaPlayer player = new MediaPlayer();
-            radioPlayer = player;
-            player.setAudioStreamType(android.media.AudioManager.STREAM_MUSIC);
-            player.setOnPreparedListener(new MediaPlayer.OnPreparedListener() {
-                public void onPrepared(MediaPlayer mp) {
-                    if (radioPlayer != player || !radioRequested || isFinishing()) { try { player.release(); } catch (Throwable ignored) { } return; }
-                    ui.removeCallbacks(radioConnectTimeout);
-                    try {
-                        player.setVolume(muted ? 0f : 1f, muted ? 0f : 1f);
-                        player.start();
-                        updateRadioIcon(); updatePlaybackBar();
-                        radioStatus("Играет: " + pref("radio_station_name", "радио"), false);
-                    } catch (Throwable error) { radioStatus("Не удалось запустить поток", true); }
-                }
-            });
-            player.setOnErrorListener(new MediaPlayer.OnErrorListener() {
-                public boolean onError(MediaPlayer mp, int what, int extra) {
-                    advanceRadioStation(player, "Ошибка потока");
-                    return true;
-                }
-            });
-            player.setOnInfoListener(new MediaPlayer.OnInfoListener() {
-                public boolean onInfo(MediaPlayer mp, int what, int extra) {
-                    if (what == MediaPlayer.MEDIA_INFO_BUFFERING_START) {
-                        if (radioBufferingTimeout != null) ui.removeCallbacks(radioBufferingTimeout);
-                        radioBufferingTimeout = new Runnable() {
-                            public void run() {
-                                if (radioPlayer == player && radioRequested) advanceRadioStation(player, "Тайм-аут буферизации");
-                            }
-                        };
-                        ui.postDelayed(radioBufferingTimeout, 15000L);
-                    } else if (what == MediaPlayer.MEDIA_INFO_BUFFERING_END) {
-                        if (radioBufferingTimeout != null) ui.removeCallbacks(radioBufferingTimeout);
-                        radioBufferingTimeout = null;
-                    }
-                    return false;
-                }
-            });
-            player.setOnCompletionListener(new MediaPlayer.OnCompletionListener() {
-                public void onCompletion(MediaPlayer mp) {
-                    if (radioPlayer == player && radioRequested) advanceRadioStation(player, "Поток завершён");
-                }
-            });
-            player.setDataSource(streamUrl);
-            player.prepareAsync();
-            ui.removeCallbacks(radioConnectTimeout);
-            ui.postDelayed(radioConnectTimeout, 15000L);
-            updateRadioIcon();
-            radioStatus("Подключение к " + pref("radio_station_name", "радио") + "…", false);
-        } catch (Throwable error) {
-            stopRadio();
-            updateRadioIcon();
-            radioStatus("Не удалось подключиться. Пробуем следующую…", true);
-            ui.post(new Runnable() { public void run() { advanceRadioStation(null, "Ошибка запуска"); }});
-        }
-    }
-
-    private void advanceRadioStation(MediaPlayer failedPlayer, String reason) {
-        if (!radioRequested) return;
-        if (failedPlayer != null && radioPlayer != failedPlayer) return;
-        ui.removeCallbacks(radioConnectTimeout);
-        stopRadio();
-        if (radioStations.isEmpty()) {
-            updateRadioIcon();
-            radioStatus(reason + ". Список станций пуст.", true);
-            return;
-        }
-        // Станция, завершившаяся ошибкой, исключается из текущего рабочего списка.
-        // Избранное хранится отдельно по stationuuid и не теряется.
-        if (radioCurrentIndex >= 0 && radioCurrentIndex < radioStations.size()) {
-            radioStations.remove(radioCurrentIndex);
-        }
-        if (radioStations.isEmpty()) {
-            radioCurrentIndex = -1;
-            updateRadioIcon();
-            radioStatus("Доступных станций больше нет. Обновите плейлист позже.", true);
-            return;
-        }
-        if (radioCurrentIndex >= radioStations.size()) radioCurrentIndex = 0;
-        RadioStation next = radioStations.get(radioCurrentIndex);
-        put("radio_station_url", next.url);
-        put("radio_station_name", next.name);
-        syncRadioSpinnerSelection();
-        updateRadioIcon();
-        radioStatus(reason + ". Переключение на " + next.name, true);
-        startRadio(next.url);
-    }
-
-    private void stopRadio() {
-        ui.removeCallbacks(radioConnectTimeout);
-        if (radioBufferingTimeout != null) ui.removeCallbacks(radioBufferingTimeout);
-        radioBufferingTimeout = null;
-        MediaPlayer old = radioPlayer;
-        radioPlayer = null;
-        if (old != null) {
-            try { old.setOnPreparedListener(null); old.setOnErrorListener(null); old.setOnCompletionListener(null); } catch (Throwable ignored) { }
-            try { old.stop(); } catch (Throwable ignored) { }
-            try { old.release(); } catch (Throwable ignored) { }
-        }
-    }
-
-    private void toggleRadio() {
-        boolean enabled = !radioRequested;
-        if (radioEnabledC != null) {
-            radioEnabledC.setChecked(enabled);
-        } else {
-            applyRadioEnabled(enabled);
-        }
-    }
-
-    private void applyRadioEnabled(boolean enabled) {
-        if (!supportsModernHttps()) enabled = false;
-        radioRequested = enabled;
-        put("radio_enabled", enabled);
-        if (enabled) {
-            String url = pref("radio_station_url", "");
-            if (url.length() > 0) startRadio(url);
-            else { updateRadioIcon(); radioStatus("Выберите радиостанцию в настройках", true); }
-        } else {
-            stopRadio();
-            updateRadioIcon();
-            radioStatus("Радио выключено", false);
-        }
-    }
-
-    private void updateRadioIcon() {
-        if (radioIcon == null) return;
-        boolean isPlaying = false;
-        try { isPlaying = radioPlayer != null && radioPlayer.isPlaying(); } catch (Throwable ignored) { }
-        radioIcon.setPlaying(!muted);
-        radioIcon.setVisibility(panelOpen || (!isPlaying && !isMusicPlaying()) ? View.GONE : View.VISIBLE);
-        updatePlaybackBar();
-    }
-
-    private class RadioIconView extends View {
+    private class SpeakerIconView extends View {
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private boolean active = false;
-        RadioIconView(Context context) { super(context); setClickable(true); setFocusable(true); }
+        SpeakerIconView(Context context) { super(context); setClickable(true); setFocusable(true); }
         void setPlaying(boolean playingNow) { active = playingNow; invalidate(); }
         protected void onDraw(Canvas canvas) {
             super.onDraw(canvas);
@@ -2237,9 +1437,7 @@ public class MainActivity extends Activity {
         galleryIndices.clear();
         ui.removeCallbacks(nextRun);
         playing = false;
-        radioRequested = false;
-        stopRadio(); stopMusic();
-        updateRadioIcon();
+ stopMusic();
         reqToken++;
         displayToken++;
         scanToken++;
@@ -2273,10 +1471,7 @@ public class MainActivity extends Activity {
         if (fillS != null) fillS.setSelection(0, false);
         if (scheduleC != null) scheduleC.setChecked(false);
         if (autoStartC != null) autoStartC.setChecked(false);
-        if (radioEnabledC != null) radioEnabledC.setChecked(false);
         if (musicFolderE != null) musicFolderE.setText("");
-        if (alarmSourceS != null) alarmSourceS.setSelection(1, false);
-        else if (!supportsModernHttps()) put("alarm_source", "music");
         if (protectC != null) protectC.setChecked(false);
         updateScheduleLabels();
         scheduleIsActive = true;
@@ -2689,10 +1884,10 @@ public class MainActivity extends Activity {
             gearBtn.setVisibility(show ? View.GONE : View.VISIBLE);
             if (!show) gearBtn.bringToFront();
         }
-        if (radioIcon != null) {
-            boolean audioActive = isRadioPlaying() || isMusicPlaying();
-            radioIcon.setVisibility(show || !audioActive ? View.GONE : View.VISIBLE);
-            if (!show && audioActive) radioIcon.bringToFront();
+        if (speakerIcon != null) {
+            boolean audioActive = isMusicPlaying();
+            speakerIcon.setVisibility(show || !audioActive ? View.GONE : View.VISIBLE);
+            if (!show && audioActive) speakerIcon.bringToFront();
         }
         updatePlaybackBar();
         if (playbackBar != null && !show && playbackBar.getVisibility() == View.VISIBLE) playbackBar.bringToFront();
@@ -2767,15 +1962,6 @@ public class MainActivity extends Activity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode == REQUEST_RADIO_EXPORT) {
-            if (resultCode == RESULT_OK && data != null && data.getData() != null) writeRadioExportUri(data.getData());
-            else { pendingRadioExportJson = null; radioStatus("Экспорт отменён.", false); }
-            return;
-        }
-        if (requestCode == REQUEST_RADIO_IMPORT && resultCode == RESULT_OK && data != null && data.getData() != null) {
-            readRadioPlaylist(data.getData());
-            return;
-        }
         if (requestCode == REQUEST_MUSIC_TREE && resultCode == RESULT_OK && data != null) { handleMusicTreeResult(data); return; }
         if (requestCode != REQUEST_TREE || resultCode != RESULT_OK || data == null) return;
         Uri tree = data.getData();
@@ -3859,7 +3045,6 @@ public class MainActivity extends Activity {
                 nextSlide();
             } else {
                 playing = false;
-                updateRadioIcon();
                 if (photos.size() == 0) phStatus("Список фотографий пуст.", true);
             }
         } else {
@@ -3902,7 +3087,6 @@ public class MainActivity extends Activity {
             }
         }
         playing = false;
-        updateRadioIcon();
         phStatus("Не удалось прочитать фотографии. Проверьте файлы или подключение накопителя.", true);
     }
 
