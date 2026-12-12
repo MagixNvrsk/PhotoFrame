@@ -1575,9 +1575,8 @@ stopMusic();
     private static final int FILL_LEGACY_FULL_BLUR = 5;
 
     private boolean supportsAmbiLight() {
-        // Ambilight и Soft Blur доступны на всех поддерживаемых версиях,
-        // включая Android 4.0–4.4 (API 14–19).
-        return android.os.Build.VERSION.SDK_INT >= 14;
+        // Ambilight и Soft Blur доступны начиная с Android 3.2 (API 13).
+        return android.os.Build.VERSION.SDK_INT >= 13;
     }
 
     private boolean supportsModernHttps() { return android.os.Build.VERSION.SDK_INT >= 19; }
